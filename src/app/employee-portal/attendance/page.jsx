@@ -228,6 +228,7 @@ export default function EmployeeAttendancePage() {
     status: 'checked-out',
     checkInTime: null,
     totalMinutes: 0,
+    source: 'manual', // manual | machine
   });
   const [myRequestsOpen, setMyRequestsOpen] = useState(false);
   const [myRequestsLoading, setMyRequestsLoading] = useState(false);
@@ -463,6 +464,7 @@ export default function EmployeeAttendancePage() {
           const status = json.data.status || 'checked-out';
           const checkInTime = json.data.checkInTime || null;
           const totalMinutes = Number(json.data.totalMinutes || 0);
+          const source = json.data?.source || 'manual';
           const baseMinutes = baseMinutesFromCheckinStatus({
             status,
             checkInTime,
@@ -474,6 +476,7 @@ export default function EmployeeAttendancePage() {
             status,
             checkInTime,
             totalMinutes: baseMinutes,
+            source,
           });
         }
       } catch {
@@ -797,6 +800,12 @@ export default function EmployeeAttendancePage() {
 
   const handleClockToggle = async () => {
     if (!user?.employeeId) return;
+    const isCheckingIn = checkState.status !== 'checked-in';
+    if (!isCheckingIn && checkState.source !== 'manual') {
+      setSubmitMessage({ type: 'error', text: 'You are checked in via biometric. Manual clock-out is not available.' });
+      setTimeout(() => setSubmitMessage({ type: '', text: '' }), 2500);
+      return;
+    }
     try {
       const token = localStorage.getItem('auth_token');
       const company = selectedCompany || (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
@@ -985,7 +994,11 @@ export default function EmployeeAttendancePage() {
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Clock</p>
                 <p className="mt-2 font-mono text-3xl font-semibold tracking-tight text-slate-900">{formatHmsTimer(workedMinutes)}</p>
                 <p className="mt-1 text-xs text-slate-500">
-                  {checkState.status === 'checked-in' ? 'Active session' : 'Not clocked in'}
+                  {checkState.status === 'checked-in' && checkState.source !== 'manual'
+                    ? 'Checked in via biometric'
+                    : checkState.status === 'checked-in'
+                      ? 'Active session'
+                      : 'Not clocked in'}
                 </p>
               </div>
               <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-slate-700">
@@ -993,18 +1006,24 @@ export default function EmployeeAttendancePage() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleClockToggle}
-              className={[
-                'mt-4 w-full rounded-2xl border px-4 py-3 text-sm font-semibold transition',
-                checkState.status === 'checked-in'
-                  ? 'border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
-                  : 'border-slate-200 bg-slate-900 text-white hover:bg-slate-800',
-              ].join(' ')}
-            >
-              {checkState.status === 'checked-in' ? 'Clock out' : 'Clock in'}
-            </button>
+            {checkState.status === 'checked-in' && checkState.source !== 'manual' ? (
+              <div className="mt-4 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-700">
+                Checked in via biometric
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={handleClockToggle}
+                className={[
+                  'mt-4 w-full rounded-2xl border px-4 py-3 text-sm font-semibold transition',
+                  checkState.status === 'checked-in'
+                    ? 'border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
+                    : 'border-slate-200 bg-slate-900 text-white hover:bg-slate-800',
+                ].join(' ')}
+              >
+                {checkState.status === 'checked-in' ? 'Clock out' : 'Clock in'}
+              </button>
+            )}
 
             {submitMessage.text ? (
               <div
