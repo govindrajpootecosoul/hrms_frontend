@@ -202,7 +202,7 @@ export const HRMS_MENU_ITEMS = [
   },
   {
     id: 'recruitment',
-    label: 'recruitment',
+    label: 'Recruitment',
     path: '/hrms/recruitment/analytics', // Default to analytics when clicking main button
     icon: <Briefcase className="w-5 h-5" />,
     children: [
@@ -222,7 +222,7 @@ export const HRMS_MENU_ITEMS = [
   },
   {
     id: 'employees',
-    label: 'employee',
+    label: 'Employee',
     path: '/hrms/employees',
     icon: <Users className="w-5 h-5" />
   },
@@ -260,13 +260,13 @@ export const HRMS_MENU_ITEMS = [
   },
   {
     id: 'attendance-warehouse',
-    label: 'Attendance & Leave -Warehouse',
+    label: 'Attendance & Leave - Warehouse',
     path: '/hrms/attendance-warehouse',
     icon: <Clock className="w-5 h-5" />
   },
   {
     id: 'payroll',
-    label: 'payroll',
+    label: 'Payroll',
     path: '/hrms/payroll',
     icon: <Wallet className="w-5 h-5" />
   },

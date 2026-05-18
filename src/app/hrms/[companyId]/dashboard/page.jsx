@@ -1021,7 +1021,8 @@ const Dashboard = () => {
           status: 'present',
           checkIn: a.timeIn || '--',
           checkOut: a.timeOut || '--',
-          isLate: a.isLate || false
+          isLate: a.isLate || false,
+          source: a.source || null,
         }));
       
       case 'absent':
@@ -1071,7 +1072,8 @@ const Dashboard = () => {
             status: 'wfh',
             checkIn: a.timeIn || '--',
             checkOut: a.timeOut || '--',
-            isLate: a.isLate || false
+            isLate: a.isLate || false,
+            source: a.source || null,
           }));
       
       default:
@@ -1116,8 +1118,16 @@ const Dashboard = () => {
       }
 
       // Prepare data for Excel
+      const formatCheckInSource = (value) => {
+        const v = String(value || '').toLowerCase();
+        if (v === 'machine') return 'Biometric';
+        if (v === 'manual') return 'Portal';
+        return value || '--';
+      };
+
       const excelData = filteredData.map((emp, index) => ({
         'S.No': index + 1,
+        'Check-in Source': formatCheckInSource(emp.source),
         'Employee Code': emp.employeeCode || '--',
         'Employee Name': emp.employeeName || '--',
         'Department': emp.department || '--',
@@ -2210,6 +2220,25 @@ const Dashboard = () => {
           <div className="max-h-[500px] overflow-y-auto">
             <Table
               columns={[
+                {
+                  key: 'source',
+                  title: 'Check-in Source',
+                  render: (value) => {
+                    const v = String(value || '').toLowerCase();
+                    const label = v === 'machine' ? 'Biometric' : v === 'manual' ? 'Portal' : (value || '--');
+                    const cls =
+                      v === 'machine'
+                        ? 'bg-indigo-100 text-indigo-800 border-indigo-200'
+                        : v === 'manual'
+                          ? 'bg-slate-100 text-slate-800 border-slate-200'
+                          : 'bg-gray-100 text-gray-800 border-gray-200';
+                    return (
+                      <span className={`px-2 py-1 rounded-full text-xs font-medium border ${cls}`}>
+                        {label}
+                      </span>
+                    );
+                  }
+                },
                 {
                   key: 'employeeCode',
                   title: 'Employee Code',
