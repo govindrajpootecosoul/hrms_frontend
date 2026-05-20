@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/lib/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -144,20 +144,61 @@ function FloatingField({ id, label, children }) {
 const parseClockToMinutes = (timeStr) => {
   if (!timeStr) return null;
   const txt = String(timeStr).trim();
-  // Accept "HH:MM", "HH:MM:SS", or "HH.MM".
+  // Accept "HH:MM", "HH:MM:SS", "HH.MM", and "hh:mm AM/PM".
+  const ampm = txt.match(/^(\d{1,2}):(\d{2})\s*([ap]m)$/i);
+  if (ampm) {
+    let hh = Number(ampm[1]);
+    const mm = Number(ampm[2]);
+    const mer = String(ampm[3]).toLowerCase();
+    if (!Number.isFinite(hh) || !Number.isFinite(mm) || mm < 0 || mm > 59 || hh < 1 || hh > 12) return null;
+    if (hh === 12) hh = 0;
+    if (mer === 'pm') hh += 12;
+    return hh * 60 + mm;
+  }
+
   const m = txt.match(/^(\d{1,2})[:.](\d{2})(?::(\d{2}))?$/);
   if (!m) return null;
   const hh = Number(m[1]);
   const mm = Number(m[2]);
-  if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
+  if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
   return hh * 60 + mm;
 };
 
 const minutesToClock = (mins) => {
   if (!Number.isFinite(mins)) return '—';
-  const h = Math.floor(mins / 60);
-  const m = Math.floor(mins % 60);
+  const normalized = ((Math.round(mins) % 1440) + 1440) % 1440;
+  const h = Math.floor(normalized / 60);
+  const m = Math.floor(normalized % 60);
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+};
+
+const minutesToClock12 = (mins) => {
+  if (!Number.isFinite(mins)) return '—';
+  const normalized = ((Math.round(mins) % 1440) + 1440) % 1440;
+  const h24 = Math.floor(normalized / 60);
+  const m = Math.floor(normalized % 60);
+  const mer = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${mer}`;
+};
+
+const BIOMETRIC_TIME_DRIFT_MINUTES = 6;
+
+const formatPunchTime = (iso, source = 'manual') => {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return '—';
+  const drift = String(source || 'manual') === 'manual' ? 0 : BIOMETRIC_TIME_DRIFT_MINUTES;
+  const shifted = drift ? new Date(date.getTime() + drift * 60000) : date;
+  return shifted.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
+const shiftPunchLabel = (punchLabel, driftMinutes = BIOMETRIC_TIME_DRIFT_MINUTES) => {
+  const raw = punchLabel == null ? '' : String(punchLabel).trim();
+  if (!raw || raw === '—') return punchLabel || '—';
+  const mins = parseClockToMinutes(raw);
+  if (mins == null) return punchLabel;
+  const next = mins + Number(driftMinutes || 0);
+  return /[ap]m/i.test(raw) ? minutesToClock12(next) : minutesToClock(next);
 };
 
 const formatHmsTimer = (minutes) => {
@@ -227,19 +268,24 @@ export default function EmployeeAttendancePage() {
   const [checkState, setCheckState] = useState({
     status: 'checked-out',
     checkInTime: null,
+    checkOutTime: null,
+    lastSessionCheckInTime: null,
     totalMinutes: 0,
     source: 'manual', // manual | machine
   });
-  const [myRequestsOpen, setMyRequestsOpen] = useState(false);
   const [myRequestsLoading, setMyRequestsLoading] = useState(false);
   const [myRequests, setMyRequests] = useState([]);
   const [myRequestsTab, setMyRequestsTab] = useState('all'); // all | regularization | on-duty | time-off
-  const [teamOpen, setTeamOpen] = useState(false);
   const [managerScope, setManagerScope] = useState({ isManager: false, departments: [] });
   const [loadingManagerScope, setLoadingManagerScope] = useState(false);
   const [teamRequests, setTeamRequests] = useState([]);
   const [loadingTeamRequests, setLoadingTeamRequests] = useState(false);
   const [decisionBusyId, setDecisionBusyId] = useState(null);
+  const teamRequestsFetchedOnce = useRef(false);
+  /** Manager team leave list: all | approved | pending | rejected */
+  const [teamRequestsTab, setTeamRequestsTab] = useState('pending');
+  /** Below history: team | mine */
+  const [requestsHistoryTab, setRequestsHistoryTab] = useState('mine');
   
   useEffect(() => {
     if (!user) return;
@@ -291,7 +337,7 @@ export default function EmployeeAttendancePage() {
 
       const params = new URLSearchParams();
       params.append('managerUserId', user.id);
-      params.append('status', 'pending');
+      params.append('status', 'all');
       params.append('type', 'time-off');
       if (company) params.append('company', company);
 
@@ -317,6 +363,7 @@ export default function EmployeeAttendancePage() {
       setTeamRequests([]);
     } finally {
       setLoadingTeamRequests(false);
+      teamRequestsFetchedOnce.current = true;
     }
   };
 
@@ -370,9 +417,15 @@ export default function EmployeeAttendancePage() {
   }, [user?.id, selectedCompany]);
 
   useEffect(() => {
-    if (teamOpen && managerScope?.isManager) fetchTeamRequests();
+    if (!managerScope?.isManager) {
+      setTeamRequests([]);
+      teamRequestsFetchedOnce.current = false;
+      setTeamRequestsTab('pending');
+      return;
+    }
+    fetchTeamRequests();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [teamOpen, managerScope?.isManager]);
+  }, [managerScope?.isManager, user?.id, selectedCompany]);
 
   useEffect(() => {
     // Keep derived timeWindow string in sync for backend payload compatibility.
@@ -449,43 +502,51 @@ export default function EmployeeAttendancePage() {
     fetchAttendance();
   }, [user, timeframe, selectedMonth, selectedCompany]);
 
-  useEffect(() => {
-    const fetchStatus = async () => {
-      if (!user?.employeeId) return;
-      try {
-        const token = localStorage.getItem('auth_token');
-        const company = selectedCompany || (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
-        let url = `/api/portals/employee-portal/checkin/status?employeeId=${encodeURIComponent(user.employeeId)}`;
-        if (company) url += `&company=${encodeURIComponent(company)}`;
-        const res = await fetch(url, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
-        if (!res.ok) return;
-        const json = await res.json();
-        if (json?.success && json?.data) {
-          const status = json.data.status || 'checked-out';
-          const checkInTime = json.data.checkInTime || null;
-          const totalMinutes = Number(json.data.totalMinutes || 0);
-          const source = json.data?.source || 'manual';
-          const baseMinutes = baseMinutesFromCheckinStatus({
-            status,
-            checkInTime,
-            totalMinutes,
-            // Use a fresh (server-offset) timestamp so this effect doesn't need to depend on `now`.
-            nowDate: new Date(Date.now() + serverOffsetMs),
-          });
-          setCheckState({
-            status,
-            checkInTime,
-            totalMinutes: baseMinutes,
-            source,
-          });
-        }
-      } catch {
-        // ignore
+  const fetchStatus = async () => {
+    if (!user?.employeeId) return;
+    try {
+      const token = localStorage.getItem('auth_token');
+      const company = selectedCompany || (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
+      let url = `/api/portals/employee-portal/checkin/status?employeeId=${encodeURIComponent(user.employeeId)}`;
+      if (company) url += `&company=${encodeURIComponent(company)}`;
+      const res = await fetch(url, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json?.success && json?.data) {
+        const status = json.data.status || 'checked-out';
+        const checkInTime = json.data.checkInTime || null;
+        const checkOutTime = json.data.checkOutTime || json.data.machinePunchOutTime || null;
+        const lastSessionCheckInTime = json.data.lastSessionCheckInTime || null;
+        const totalMinutes = Number(json.data.totalMinutes || 0);
+        const source = json.data?.source || 'manual';
+        const baseMinutes = baseMinutesFromCheckinStatus({
+          status,
+          checkInTime,
+          totalMinutes,
+          source,
+          nowDate: new Date(Date.now() + serverOffsetMs),
+        });
+        const displayTotal = status === 'checked-out' ? totalMinutes : baseMinutes;
+
+        setCheckState({
+          status,
+          checkInTime: status === 'checked-in' ? checkInTime : null,
+          checkOutTime: status === 'checked-out' ? checkOutTime : null,
+          lastSessionCheckInTime: lastSessionCheckInTime || null,
+          totalMinutes: displayTotal,
+          source,
+        });
       }
-    };
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
     fetchStatus();
-    const interval = setInterval(fetchStatus, 30000);
+    const interval = setInterval(fetchStatus, 10000);
     return () => clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.employeeId, selectedCompany, serverOffsetMs]);
 
   // Handle attendance request submission
@@ -752,8 +813,8 @@ export default function EmployeeAttendancePage() {
                 <td className="px-5 py-4">
                   <StatusPill status={day.status} />
                 </td>
-                <td className="px-5 py-4 text-slate-600">{day.punchIn || '—'}</td>
-                <td className="px-5 py-4 text-slate-600">{day.punchOut || '—'}</td>
+                <td className="px-5 py-4 text-slate-600">{shiftPunchLabel(day.punchIn)}</td>
+                <td className="px-5 py-4 text-slate-600">{shiftPunchLabel(day.punchOut)}</td>
                 <td className="px-5 py-4 text-right font-semibold text-slate-900">{day.hours ? `${Number(day.hours).toFixed(1)}h` : '—'}</td>
               </tr>
             ))}
@@ -771,6 +832,9 @@ export default function EmployeeAttendancePage() {
   );
 
   const workedMinutes = useMemo(() => {
+    if (checkState.status === 'checked-out') {
+      return Math.max(0, Number(checkState.totalMinutes || 0));
+    }
     const base = Number(checkState.totalMinutes || 0);
     if (checkState.status !== 'checked-in' || !checkState.checkInTime) return Math.max(0, base);
     const t0 = new Date(checkState.checkInTime).getTime();
@@ -789,7 +853,10 @@ export default function EmployeeAttendancePage() {
 
   const averageLogin = useMemo(() => {
     const inTimes = (attendance || [])
-      .map((d) => parseClockToMinutes(d.punchIn))
+      .map((d) => {
+        const base = parseClockToMinutes(d.punchIn);
+        return base == null ? null : base + BIOMETRIC_TIME_DRIFT_MINUTES;
+      })
       .filter((v) => v != null);
     if (inTimes.length === 0) return null;
     const avg = inTimes.reduce((a, b) => a + b, 0) / inTimes.length;
@@ -866,31 +933,61 @@ export default function EmployeeAttendancePage() {
   };
 
   useEffect(() => {
-    if (myRequestsOpen) fetchMyAttendanceRequests();
+    if (requestsHistoryTab === 'mine') fetchMyAttendanceRequests();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [myRequestsOpen]);
+  }, [requestsHistoryTab, user?.employeeId, selectedCompany]);
 
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    if (!myRequestsOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    const prevPaddingRight = document.body.style.paddingRight;
-    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
-    document.body.style.overflow = 'hidden';
-    if (scrollbarWidth > 0) {
-      document.body.style.paddingRight = `${scrollbarWidth}px`;
+    if (!managerScope?.isManager && requestsHistoryTab === 'team') {
+      setRequestsHistoryTab('mine');
     }
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      document.body.style.paddingRight = prevPaddingRight;
-    };
-  }, [myRequestsOpen]);
+  }, [managerScope?.isManager, requestsHistoryTab]);
 
   const filteredMyRequests = useMemo(() => {
     const tab = String(myRequestsTab || 'all');
     if (tab === 'all') return myRequests;
     return myRequests.filter((r) => String(r.type || '').toLowerCase() === tab);
   }, [myRequests, myRequestsTab]);
+
+  const teamLeaveBuckets = useMemo(() => {
+    const rows = Array.isArray(teamRequests) ? teamRequests : [];
+    const pending = [];
+    const approved = [];
+    const rejected = [];
+    for (const r of rows) {
+      const s = String(r.status || '').toLowerCase();
+      if (s === 'pending') pending.push(r);
+      else if (s === 'approved') approved.push(r);
+      else if (s === 'rejected') rejected.push(r);
+    }
+    return {
+      all: rows,
+      pending,
+      approved,
+      rejected,
+      counts: {
+        total: rows.length,
+        pending: pending.length,
+        approved: approved.length,
+        rejected: rejected.length,
+      },
+    };
+  }, [teamRequests]);
+
+  const filteredTeamLeaveList = useMemo(() => {
+    const tab = String(teamRequestsTab || 'pending');
+    if (tab === 'approved') return teamLeaveBuckets.approved;
+    if (tab === 'pending') return teamLeaveBuckets.pending;
+    if (tab === 'rejected') return teamLeaveBuckets.rejected;
+    return teamLeaveBuckets.all;
+  }, [teamRequestsTab, teamLeaveBuckets]);
+
+  const teamLeaveEmptyMessage = useMemo(() => {
+    if (teamRequestsTab === 'approved') return 'No approved leave requests.';
+    if (teamRequestsTab === 'pending') return 'No pending team requests.';
+    if (teamRequestsTab === 'rejected') return 'No rejected leave requests.';
+    return 'No team leave requests.';
+  }, [teamRequestsTab]);
 
   return (
     <div className="space-y-6">
@@ -984,6 +1081,325 @@ export default function EmployeeAttendancePage() {
               </div>
             )}
           </div>
+
+          <div className="rounded-[32px] border border-slate-200 bg-white p-5 shadow-sm">
+            <Tabs value={requestsHistoryTab} onValueChange={setRequestsHistoryTab} className="w-full">
+              <TabsList
+                className={[
+                  'grid h-auto w-full gap-1 rounded-2xl border border-slate-200 bg-slate-50 p-1',
+                  managerScope?.isManager ? 'sm:grid-cols-2' : 'grid-cols-1',
+                ].join(' ')}
+              >
+                {managerScope?.isManager ? (
+                  <TabsTrigger
+                    value="team"
+                    className="rounded-xl bg-white text-slate-700 hover:bg-white/90 data-[state=active]:bg-slate-900 data-[state=active]:text-white data-[state=active]:shadow-sm"
+                  >
+                    Team leave requests
+                  </TabsTrigger>
+                ) : null}
+                <TabsTrigger
+                  value="mine"
+                  className="rounded-xl bg-white text-slate-700 hover:bg-white/90 data-[state=active]:bg-slate-900 data-[state=active]:text-white data-[state=active]:shadow-sm"
+                >
+                  My attendance requests
+                </TabsTrigger>
+              </TabsList>
+
+              {managerScope?.isManager ? (
+                <TabsContent value="team" className="mt-5 space-y-4 outline-none">
+                  <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                      <p className="text-sm text-slate-600">
+                        Time-off for your teams ({managerScope?.departments?.join(', ') || '—'}).
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-9 shrink-0 rounded-2xl border-slate-200"
+                      onClick={fetchTeamRequests}
+                      disabled={loadingTeamRequests || loadingManagerScope}
+                    >
+                      {loadingTeamRequests ? 'Refreshing…' : 'Refresh'}
+                    </Button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[
+                      { id: 'all', label: 'Total leave', count: teamLeaveBuckets.counts.total },
+                      { id: 'approved', label: 'Approved', count: teamLeaveBuckets.counts.approved },
+                      { id: 'pending', label: 'Pending', count: teamLeaveBuckets.counts.pending },
+                      { id: 'rejected', label: 'Rejected', count: teamLeaveBuckets.counts.rejected },
+                    ].map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setTeamRequestsTab(t.id)}
+                        className={[
+                          'rounded-xl border px-3 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300',
+                          teamRequestsTab === t.id
+                            ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50',
+                        ].join(' ')}
+                      >
+                        {t.label} ({t.count})
+                      </button>
+                    ))}
+                  </div>
+
+                  <div>
+                    {teamRequests.length === 0 &&
+                    (loadingTeamRequests || !teamRequestsFetchedOnce.current) ? (
+                      <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 py-10 text-center text-sm text-slate-600">
+                        Loading team requests…
+                      </div>
+                    ) : filteredTeamLeaveList.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 py-10 text-center text-sm text-slate-600">
+                        {teamLeaveEmptyMessage}
+                      </div>
+                    ) : (
+                      <div className="max-h-[min(60vh,28rem)] space-y-3 overflow-y-auto pr-1">
+                        {filteredTeamLeaveList.map((req) => {
+                          const status = String(req.status || 'pending').toLowerCase();
+                          const statusLabel =
+                            status === 'approved' ? 'Approved' : status === 'rejected' ? 'Rejected' : 'Pending';
+                          const statusCls =
+                            status === 'approved'
+                              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                              : status === 'rejected'
+                                ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
+                                : 'bg-amber-50 text-amber-700 ring-1 ring-amber-200';
+
+                          return (
+                            <div key={req.id} className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4">
+                              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span
+                                      className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${statusCls}`}
+                                    >
+                                      {statusLabel}
+                                    </span>
+                                    <span className="text-sm font-semibold text-slate-900">
+                                      {req.employeeName || req.employeeId}
+                                    </span>
+                                    {req.employeeDepartment ? (
+                                      <span className="text-xs font-semibold text-slate-500">• {req.employeeDepartment}</span>
+                                    ) : null}
+                                  </div>
+                                  <div className="mt-1 text-sm text-slate-700">
+                                    <span className="text-slate-500">Type:</span>{' '}
+                                    {req.leaveType ? (req.leaveType === 'Time Off' ? 'Leave' : req.leaveType) : 'Leave'}
+                                  </div>
+                                  <div className="mt-1 text-sm text-slate-700">
+                                    <span className="text-slate-500">Date range:</span> {req.dateRange || '—'}
+                                  </div>
+                                  {req.reason ? (
+                                    <div className="mt-1 text-sm text-slate-700">
+                                      <span className="text-slate-500">Reason:</span> {req.reason}
+                                    </div>
+                                  ) : null}
+                                  {req.submittedAt ? (
+                                    <div className="mt-1 text-xs text-slate-500">
+                                      Submitted {format(new Date(req.submittedAt), 'MMM dd, yyyy hh:mm a')}
+                                    </div>
+                                  ) : null}
+                                  {status === 'approved' && req.approvedAt ? (
+                                    <div className="mt-1 text-xs text-slate-500">
+                                      Approved {format(new Date(req.approvedAt), 'MMM dd, yyyy hh:mm a')}
+                                      {req.approvedBy ? ` · ${req.approvedBy}` : ''}
+                                    </div>
+                                  ) : null}
+                                  {status === 'rejected' && req.rejectedAt ? (
+                                    <div className="mt-1 text-xs text-slate-500">
+                                      Rejected {format(new Date(req.rejectedAt), 'MMM dd, yyyy hh:mm a')}
+                                    </div>
+                                  ) : null}
+                                  {status === 'rejected' && req.rejectionReason ? (
+                                    <div className="mt-1 text-sm text-rose-700">
+                                      <span className="text-rose-600">Reason:</span> {req.rejectionReason}
+                                    </div>
+                                  ) : null}
+                                </div>
+
+                                {status === 'pending' ? (
+                                  <div className="flex shrink-0 items-center gap-2 sm:justify-end">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      className="rounded-2xl"
+                                      onClick={() => decideTeamRequest({ requestId: req.id, action: 'approve' })}
+                                      disabled={decisionBusyId === req.id}
+                                    >
+                                      {decisionBusyId === req.id ? '…' : 'Approve'}
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      className="rounded-2xl border-rose-200 text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+                                      onClick={() => {
+                                        const reason = window.prompt('Rejection reason (optional):', '') || '';
+                                        decideTeamRequest({ requestId: req.id, action: 'reject', rejectionReason: reason });
+                                      }}
+                                      disabled={decisionBusyId === req.id}
+                                    >
+                                      Reject
+                                    </Button>
+                                  </div>
+                                ) : null}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </TabsContent>
+              ) : null}
+
+              <TabsContent value="mine" className="mt-5 space-y-4 outline-none">
+                <div className="flex flex-col gap-2 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+                  <p className="text-sm text-slate-600">
+                    All history: regularization, on-duty, and leave.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-9 shrink-0 rounded-2xl border-slate-200"
+                    onClick={fetchMyAttendanceRequests}
+                    disabled={myRequestsLoading}
+                  >
+                    {myRequestsLoading ? 'Refreshing…' : 'Refresh'}
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-1">
+                  {[
+                    { id: 'all', label: 'All' },
+                    { id: 'regularization', label: 'Regularization' },
+                    { id: 'on-duty', label: 'On-duty' },
+                    { id: 'time-off', label: 'Leave' },
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setMyRequestsTab(t.id)}
+                      className={[
+                        'rounded-xl px-3 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300',
+                        myRequestsTab === t.id ? 'bg-slate-900 text-white shadow-sm' : 'bg-white text-slate-700 hover:bg-slate-50',
+                      ].join(' ')}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div>
+                  {myRequestsLoading ? (
+                    <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 py-10 text-center text-sm text-slate-600">
+                      Loading requests…
+                    </div>
+                  ) : filteredMyRequests.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 py-10 text-center text-sm text-slate-600">
+                      No requests found.
+                    </div>
+                  ) : (
+                    <div className="max-h-[min(60vh,28rem)] space-y-3 overflow-y-auto pr-1">
+                      {filteredMyRequests.slice(0, 50).map((req) => {
+                        const status = String(req.status || 'pending').toLowerCase();
+                        const statusColor =
+                          status === 'approved'
+                            ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                            : status === 'rejected'
+                              ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
+                              : 'bg-amber-50 text-amber-700 ring-1 ring-amber-200';
+
+                        const typeLabel =
+                          req.type === 'regularization'
+                            ? 'Regularization'
+                            : req.type === 'on-duty'
+                              ? 'On-duty'
+                              : req.type === 'time-off'
+                                ? 'Leave'
+                                : req.type || 'Request';
+
+                        return (
+                          <div
+                            key={String(req.id || req._id || req.requestId || req.submittedAt)}
+                            className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex items-center gap-2">
+                                <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${statusColor}`}>
+                                  {status}
+                                </span>
+                                <span className="text-sm font-semibold text-slate-900">{typeLabel}</span>
+                                {req.leaveType ? (
+                                  <span className="text-xs font-semibold text-slate-500">
+                                    • {req.leaveType === 'Time Off' ? 'Leave' : req.leaveType}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="text-xs text-slate-500">
+                                {req.submittedAt ? format(new Date(req.submittedAt), 'MMM dd, yyyy hh:mm a') : '—'}
+                              </div>
+                            </div>
+
+                            <div className="mt-2 grid gap-1 text-sm text-slate-700">
+                              {req.date ? (
+                                <div>
+                                  <span className="text-slate-500">Date:</span> {req.date}
+                                </div>
+                              ) : null}
+                              {req.timeWindow ? (
+                                <div>
+                                  <span className="text-slate-500">Time window:</span> {req.timeWindow}
+                                </div>
+                              ) : null}
+                              {req.location ? (
+                                <div>
+                                  <span className="text-slate-500">Location:</span> {req.location}
+                                </div>
+                              ) : null}
+                              {req.dateRange ? (
+                                <div>
+                                  <span className="text-slate-500">Date range:</span> {req.dateRange}
+                                </div>
+                              ) : null}
+                              {req.reason ? (
+                                <div>
+                                  <span className="text-slate-500">Reason:</span> {req.reason}
+                                </div>
+                              ) : null}
+                              {req.notes ? (
+                                <div>
+                                  <span className="text-slate-500">Notes:</span> {req.notes}
+                                </div>
+                              ) : null}
+                              {req.details ? (
+                                <div>
+                                  <span className="text-slate-500">Details:</span> {req.details}
+                                </div>
+                              ) : null}
+                              {req.rejectionReason ? (
+                                <div className="text-rose-700">
+                                  <span className="text-rose-600">Rejection reason:</span> {req.rejectionReason}
+                                </div>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </TabsContent>
+            </Tabs>
+          </div>
         </div>
 
         {/* Right: Sticky sidebar */}
@@ -994,11 +1410,23 @@ export default function EmployeeAttendancePage() {
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Clock</p>
                 <p className="mt-2 font-mono text-3xl font-semibold tracking-tight text-slate-900">{formatHmsTimer(workedMinutes)}</p>
                 <p className="mt-1 text-xs text-slate-500">
-                  {checkState.status === 'checked-in' && checkState.source !== 'manual'
-                    ? 'Checked in via biometric'
-                    : checkState.status === 'checked-in'
-                      ? 'Active session'
-                      : 'Not clocked in'}
+                  {checkState.status === 'checked-in' && checkState.checkInTime ? (
+                    <>Checked in at {formatPunchTime(checkState.checkInTime, checkState.source)}</>
+                  ) : checkState.status === 'checked-out' &&
+                    (checkState.checkOutTime || checkState.lastSessionCheckInTime) ? (
+                    <>
+                      {checkState.lastSessionCheckInTime ? (
+                        <>Checked in at {formatPunchTime(checkState.lastSessionCheckInTime, checkState.source)} · </>
+                      ) : null}
+                      Checked out at{' '}
+                      {formatPunchTime(
+                        checkState.checkOutTime,
+                        checkState.source === 'machine' ? 'machine' : checkState.source
+                      )}
+                    </>
+                  ) : (
+                    'Not clocked in'
+                  )}
                 </p>
               </div>
               <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-slate-700">
@@ -1006,9 +1434,11 @@ export default function EmployeeAttendancePage() {
               </div>
             </div>
 
-            {checkState.status === 'checked-in' && checkState.source !== 'manual' ? (
+            {checkState.source === 'machine' ? (
               <div className="mt-4 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-700">
-                Checked in via biometric
+                {checkState.status === 'checked-out'
+                  ? 'Session closed from biometric punch-out (3 PM or later)'
+                  : 'Checked in via biometric'}
               </div>
             ) : (
               <button
@@ -1053,13 +1483,22 @@ export default function EmployeeAttendancePage() {
             <div className="mt-4">
               <Tabs value={requestTab} onValueChange={(val) => setRequestTab(val)} className="space-y-4">
                 <TabsList className="grid grid-cols-3 rounded-2xl border border-slate-200 bg-slate-50 p-1">
-                  <TabsTrigger value="regularization" className="data-[state=active]:bg-white data-[state=active]:text-slate-900 text-slate-600">
+                  <TabsTrigger
+                    value="regularization"
+                    className="rounded-xl bg-white text-slate-700 hover:bg-white/90 data-[state=active]:bg-slate-900 data-[state=active]:text-white data-[state=active]:shadow-sm"
+                  >
                     Reg.
                   </TabsTrigger>
-                  <TabsTrigger value="on-duty" className="data-[state=active]:bg-white data-[state=active]:text-slate-900 text-slate-600">
+                  <TabsTrigger
+                    value="on-duty"
+                    className="rounded-xl bg-white text-slate-700 hover:bg-white/90 data-[state=active]:bg-slate-900 data-[state=active]:text-white data-[state=active]:shadow-sm"
+                  >
                     On duty
                   </TabsTrigger>
-                  <TabsTrigger value="time-off" className="data-[state=active]:bg-white data-[state=active]:text-slate-900 text-slate-600">
+                  <TabsTrigger
+                    value="time-off"
+                    className="rounded-xl bg-white text-slate-700 hover:bg-white/90 data-[state=active]:bg-slate-900 data-[state=active]:text-white data-[state=active]:shadow-sm"
+                  >
                     Leave
                   </TabsTrigger>
                 </TabsList>
@@ -1231,30 +1670,6 @@ export default function EmployeeAttendancePage() {
               <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
                 Tip: Duplicate requests for the same date are blocked automatically.
               </div>
-
-              <div className="mt-3">
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="h-11 w-full rounded-2xl border-slate-300 bg-white text-slate-900 hover:bg-slate-50"
-                    onClick={() => setMyRequestsOpen(true)}
-                  >
-                    My attendance requests
-                  </Button>
-                  {managerScope?.isManager ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="h-11 w-full rounded-2xl border-slate-300 bg-white text-slate-900 hover:bg-slate-50"
-                      onClick={() => setTeamOpen(true)}
-                      disabled={loadingManagerScope}
-                    >
-                      Team requests
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
             </div>
           </GlassCard>
 
@@ -1282,238 +1697,6 @@ export default function EmployeeAttendancePage() {
           </GlassCard>
         </div>
       </div>
-
-      {myRequestsOpen ? (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-          <button
-            type="button"
-            className="absolute inset-0 bg-slate-950/30 backdrop-blur-sm"
-            aria-label="Close"
-            onClick={() => setMyRequestsOpen(false)}
-          />
-          <div className="relative w-full max-w-3xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl">
-            <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-5">
-              <div>
-                <p className="text-lg font-semibold text-slate-900">My Attendance Requests</p>
-                <p className="text-sm text-slate-500">All history (regularization, on-duty, leave)</p>
-              </div>
-              <Button variant="outline" className="rounded-2xl" onClick={() => setMyRequestsOpen(false)}>
-                Close
-              </Button>
-            </div>
-
-            <div className="max-h-[80vh] overflow-y-auto px-6 py-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-1">
-                  {[
-                    { id: 'all', label: 'All' },
-                    { id: 'regularization', label: 'Regularization' },
-                    { id: 'on-duty', label: 'On-duty' },
-                    { id: 'time-off', label: 'Leave' },
-                  ].map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setMyRequestsTab(t.id)}
-                      className={[
-                        'rounded-xl px-3 py-2 text-xs font-semibold transition',
-                        myRequestsTab === t.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900',
-                      ].join(' ')}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="rounded-2xl"
-                  onClick={fetchMyAttendanceRequests}
-                  disabled={myRequestsLoading}
-                >
-                  {myRequestsLoading ? 'Refreshing…' : 'Refresh'}
-                </Button>
-              </div>
-
-              <div className="mt-5 pb-4">
-                {myRequestsLoading ? (
-                  <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-10 text-center text-sm text-slate-600">
-                    Loading requests…
-                  </div>
-                ) : filteredMyRequests.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-10 text-center text-sm text-slate-600">
-                    No requests found.
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {filteredMyRequests.slice(0, 50).map((req) => {
-                      const status = String(req.status || 'pending').toLowerCase();
-                      const statusColor =
-                        status === 'approved'
-                          ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
-                          : status === 'rejected'
-                            ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
-                            : 'bg-amber-50 text-amber-700 ring-1 ring-amber-200';
-
-                      const typeLabel =
-                        req.type === 'regularization'
-                          ? 'Regularization'
-                          : req.type === 'on-duty'
-                            ? 'On-duty'
-                            : req.type === 'time-off'
-                              ? 'Leave'
-                              : req.type || 'Request';
-
-                      return (
-                        <div key={String(req.id || req._id || req.requestId || req.submittedAt)} className="rounded-2xl border border-slate-200 bg-white p-4">
-                          <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div className="flex items-center gap-2">
-                              <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${statusColor}`}>
-                                {status}
-                              </span>
-                              <span className="text-sm font-semibold text-slate-900">{typeLabel}</span>
-                            {req.leaveType ? (
-                              <span className="text-xs font-semibold text-slate-500">• {req.leaveType === 'Time Off' ? 'Leave' : req.leaveType}</span>
-                            ) : null}
-                            </div>
-                            <div className="text-xs text-slate-500">
-                              {req.submittedAt ? format(new Date(req.submittedAt), 'MMM dd, yyyy hh:mm a') : '—'}
-                            </div>
-                          </div>
-
-                          <div className="mt-2 grid gap-1 text-sm text-slate-700">
-                            {req.date ? <div><span className="text-slate-500">Date:</span> {req.date}</div> : null}
-                            {req.timeWindow ? <div><span className="text-slate-500">Time window:</span> {req.timeWindow}</div> : null}
-                            {req.location ? <div><span className="text-slate-500">Location:</span> {req.location}</div> : null}
-                            {req.dateRange ? <div><span className="text-slate-500">Date range:</span> {req.dateRange}</div> : null}
-                            {req.reason ? <div><span className="text-slate-500">Reason:</span> {req.reason}</div> : null}
-                            {req.notes ? <div><span className="text-slate-500">Notes:</span> {req.notes}</div> : null}
-                            {req.details ? <div><span className="text-slate-500">Details:</span> {req.details}</div> : null}
-                            {req.rejectionReason ? (
-                              <div className="text-rose-700">
-                                <span className="text-rose-600">Rejection reason:</span> {req.rejectionReason}
-                              </div>
-                            ) : null}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {teamOpen ? (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-          <button
-            type="button"
-            className="absolute inset-0 bg-slate-950/30 backdrop-blur-sm"
-            aria-label="Close"
-            onClick={() => setTeamOpen(false)}
-          />
-          <div className="relative w-full max-w-4xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl">
-            <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-5">
-              <div>
-                <p className="text-lg font-semibold text-slate-900">Team requests</p>
-                <p className="text-sm text-slate-500">
-                  Pending time-off requests for your managed departments: {managerScope?.departments?.join(', ') || '—'}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="rounded-2xl"
-                  onClick={fetchTeamRequests}
-                  disabled={loadingTeamRequests}
-                >
-                  {loadingTeamRequests ? 'Refreshing…' : 'Refresh'}
-                </Button>
-                <Button variant="outline" className="rounded-2xl" onClick={() => setTeamOpen(false)}>
-                  Close
-                </Button>
-              </div>
-            </div>
-
-            <div className="max-h-[80vh] overflow-y-auto px-6 py-6">
-              {loadingTeamRequests ? (
-                <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-10 text-center text-sm text-slate-600">
-                  Loading team requests…
-                </div>
-              ) : teamRequests.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-10 text-center text-sm text-slate-600">
-                  No pending team requests.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {teamRequests.map((req) => (
-                    <div key={req.id} className="rounded-2xl border border-slate-200 bg-white p-4">
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="inline-flex rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200">
-                              Pending
-                            </span>
-                            <span className="text-sm font-semibold text-slate-900">
-                              {req.employeeName || req.employeeId}
-                            </span>
-                            {req.employeeDepartment ? (
-                              <span className="text-xs font-semibold text-slate-500">• {req.employeeDepartment}</span>
-                            ) : null}
-                          </div>
-                          <div className="mt-1 text-sm text-slate-700">
-                            <span className="text-slate-500">Type:</span> {req.leaveType ? (req.leaveType === 'Time Off' ? 'Leave' : req.leaveType) : 'Leave'}
-                          </div>
-                          <div className="mt-1 text-sm text-slate-700">
-                            <span className="text-slate-500">Date range:</span> {req.dateRange || '—'}
-                          </div>
-                          {req.reason ? (
-                            <div className="mt-1 text-sm text-slate-700">
-                              <span className="text-slate-500">Reason:</span> {req.reason}
-                            </div>
-                          ) : null}
-                          {req.submittedAt ? (
-                            <div className="mt-1 text-xs text-slate-500">
-                              Submitted {format(new Date(req.submittedAt), 'MMM dd, yyyy hh:mm a')}
-                            </div>
-                          ) : null}
-                        </div>
-
-                        <div className="flex items-center gap-2 sm:justify-end">
-                          <Button
-                            type="button"
-                            className="rounded-2xl"
-                            onClick={() => decideTeamRequest({ requestId: req.id, action: 'approve' })}
-                            disabled={decisionBusyId === req.id}
-                          >
-                            {decisionBusyId === req.id ? '…' : 'Approve'}
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className="rounded-2xl border-rose-200 text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                            onClick={() => {
-                              const reason = window.prompt('Rejection reason (optional):', '') || '';
-                              decideTeamRequest({ requestId: req.id, action: 'reject', rejectionReason: reason });
-                            }}
-                            disabled={decisionBusyId === req.id}
-                          >
-                            Reject
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }
