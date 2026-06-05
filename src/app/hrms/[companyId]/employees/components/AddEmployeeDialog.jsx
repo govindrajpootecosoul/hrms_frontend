@@ -498,14 +498,6 @@ export default function AddEmployeeDialog({
       finalFormData.employeeId = `EMP${String(nextNumber).padStart(3, '0')}`;
     }
 
-    if (employeeToEdit?.status === 'Inactive') {
-      if (!finalFormData.exitDate || !String(finalFormData.exitDate).trim()) {
-        setErrors({ exitDate: 'Exit date is required for inactive employees.' });
-        setCurrentPhase(3);
-        return;
-      }
-    }
-
     // Calculate tenure from joining date
     const joiningDate = finalFormData.joiningDate ? new Date(finalFormData.joiningDate) : new Date();
     const today = new Date();

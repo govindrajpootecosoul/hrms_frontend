@@ -311,7 +311,6 @@ export default function WarehouseEmployeesPage() {
 
         const updatePayload = {
           name: employeeData.name || '',
-          email: employeeData.email || '',
           employeeId: employeeData.employeeId !== undefined ? employeeData.employeeId : '',
           department: employeeData.department !== undefined ? employeeData.department : '',
           company: employeeData.company || company || '',
@@ -350,6 +349,12 @@ export default function WarehouseEmployeesPage() {
           esiNo: employeeData.esiNo !== undefined ? employeeData.esiNo : '',
           pfNo: employeeData.pfNo !== undefined ? employeeData.pfNo : '',
         };
+
+        const nextEmail = (employeeData.email || '').trim().toLowerCase();
+        const prevEmail = (employeeToEdit.email || '').trim().toLowerCase();
+        if (nextEmail !== prevEmail) {
+          updatePayload.email = nextEmail;
+        }
 
         if (employeeData.password && employeeData.password.trim() !== '') {
           updatePayload.password = employeeData.password;
