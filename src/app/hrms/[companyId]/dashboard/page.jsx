@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback, memo, useRef } from 'react';
-import { useParams, useRouter, usePathname } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import {
   Users,
   Clock,
@@ -164,7 +164,6 @@ KPICard.displayName = 'KPICard';
 const Dashboard = () => {
   const params = useParams();
   const router = useRouter();
-  const pathname = usePathname();
   const companyId = params.companyId;
   const { currentCompany } = useCompany();
   const toast = useToast();
@@ -288,14 +287,6 @@ const Dashboard = () => {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
-
-  // When navigating away and back (client-side), revalidate the calendar.
-  // (Focus/visibility doesn't fire in same-tab route changes.)
-  useEffect(() => {
-    if (!pathname) return;
-    if (!String(pathname).includes('/dashboard')) return;
-    setCalendarRefreshToken(Date.now());
-  }, [pathname]);
 
   const getLocalDateYyyyMmDd = useCallback(() => {
     const d = new Date();
@@ -481,199 +472,85 @@ const Dashboard = () => {
         if (payrollCompany) params.append('payrollCompany', payrollCompany);
         const queryString = params.toString();
 
-        // Fetch attendance stats directly (same as Attendance Overview)
-        const today = selectedDate || getLocalDateYyyyMmDd();
-        const attendanceStatsParams = new URLSearchParams();
-        attendanceStatsParams.append('date', today);
-        if (company) attendanceStatsParams.append('company', company);
-        if (companyId) attendanceStatsParams.append('companyId', companyId);
-        const payrollCompanyForStats = getPayrollCompanyFilter(company);
-        if (payrollCompanyForStats) attendanceStatsParams.append('payrollCompany', payrollCompanyForStats);
-        
-        if (selectedDepartment && selectedDepartment !== 'all') {
-          attendanceStatsParams.append('department', selectedDepartment);
-        }
-        const statsRes = await fetch(`/api/hrms-portal/attendance/stats?${attendanceStatsParams.toString()}`, {
+        const cal = selectedCalendarMonth || new Date();
+        const calAnchor = `${cal.getFullYear()}-${String(cal.getMonth() + 1).padStart(2, '0')}-01`;
+        const bundleParams = new URLSearchParams(queryString || '');
+        bundleParams.set('calendarDate', calAnchor);
+
+        const bundleRes = await fetch(`/api/hrms/dashboard/bundle?${bundleParams.toString()}`, {
           cache: 'no-store',
           headers: {
-            'Cache-Control': 'no-cache',
-            'Pragma': 'no-cache',
             ...(statsEtagRef.current ? { 'If-None-Match': statsEtagRef.current } : {}),
           },
         });
-        
-        const resEtag = statsRes.headers.get('etag');
+
+        const resEtag = bundleRes.headers.get('etag');
         if (resEtag) statsEtagRef.current = resEtag;
 
-        // Process stats immediately to show dashboard faster (skip if unchanged)
-        const statsData = statsRes.status === 304 ? null : (statsRes.ok ? await statsRes.json() : null);
-
-        if (loadReqId !== dashboardReqIdRef.current) return;
-
-        // Set initial stats from attendance stats endpoint
-        if (statsData && statsData.success && statsData.data) {
-          console.log('[Dashboard] Attendance stats response:', statsData.data);
-          statsSnapshot = {
-            totalEmployees: statsData.data.totalEmployees || 0,
-            activeEmployees: statsData.data.activeEmployees ?? statsData.data.totalEmployees ?? 0,
-            presentToday: statsData.data.presentToday || 0,
-            absentToday: statsData.data.absentToday || 0,
-            onLeaveToday: statsData.data.onLeaveToday || 0,
-            wfhToday: statsData.data.onWFHToday || 0,
-            lateCheckIns: statsData.data.lateCheckIns || 0,
-            leaveApprovals: statsData.data.leaveApprovals || 0,
-            todayAttendance: statsData.data.presentToday || 0, // For backward compatibility
-            pendingLeaves: statsData.data.leaveApprovals || 0, // Map leaveApprovals to pendingLeaves
-            upcomingBirthdays: 0, // Will be fetched separately if needed
-          };
-          setStats(statsSnapshot);
-        } else if (statsRes.status !== 304) {
-          console.warn('[Dashboard] Stats response missing success or data:', statsData);
-          statsSnapshot = {
-            totalEmployees: 0,
-            activeEmployees: 0,
-            presentToday: 0,
-            absentToday: 0,
-            onLeaveToday: 0,
-            wfhToday: 0,
-            lateCheckIns: 0,
-            leaveApprovals: 0,
-            todayAttendance: 0,
-            pendingLeaves: 0,
-            upcomingBirthdays: 0,
-          };
-          setStats(statsSnapshot);
-        }
-        
-        // Fetch remaining dashboard data in parallel (non-critical)
-        const [
-          monthlyHeadcountsRes,
-          recentActivitiesRes,
-          upcomingEventsRes,
-          upcomingLeavesFestivalsRes,
-          complianceRemindersRes,
-          checkInsRes,
-        ] = await Promise.all([
-          fetch(`/api/hrms/dashboard/monthly-headcounts${queryString ? `?${queryString}` : ''}`),
-          fetch(`/api/hrms/dashboard/recent-activities${queryString ? `?${queryString}` : ''}`),
-          fetch(`/api/hrms/dashboard/upcoming-events${queryString ? `?${queryString}` : ''}`),
-          fetch(`/api/hrms/dashboard/upcoming-leaves-festivals${queryString ? `?${queryString}` : ''}`),
-          fetch(`/api/hrms/dashboard/compliance-reminders${queryString ? `?${queryString}` : ''}`),
-        ]);
-
-        if (loadReqId !== dashboardReqIdRef.current) return;
-        
-        // Load check-ins separately after main data loads (non-blocking)
-        const checkInsPromise = fetch(`/api/hrms/dashboard/checkins${queryString ? `?${queryString}` : ''}`)
-          .then(res => res.ok ? res.json() : null)
-          .catch(() => null);
-
-        // Process responses (stats already processed above)
-        const monthlyHeadcountsData = monthlyHeadcountsRes.ok ? await monthlyHeadcountsRes.json() : null;
-        const recentActivitiesData = recentActivitiesRes.ok ? await recentActivitiesRes.json() : null;
-        const upcomingEventsData = upcomingEventsRes.ok ? await upcomingEventsRes.json() : null;
-        const upcomingLeavesFestivalsData = upcomingLeavesFestivalsRes.ok ? await upcomingLeavesFestivalsRes.json() : null;
-        const complianceRemindersData = complianceRemindersRes.ok ? await complianceRemindersRes.json() : null;
-        
-        // Process check-ins separately (non-blocking)
-        const checkInsData = await checkInsPromise;
-
-        if (loadReqId !== dashboardReqIdRef.current) return;
-        
-        // Update stats with check-ins count if available
-        // Only update if the value actually changed to prevent unnecessary re-renders
-        if (checkInsData?.success && checkInsData?.data?.totalCheckedIn !== undefined) {
-          setStats(prevStats => {
-            // Only update if the value changed
-            if (prevStats && prevStats.todayAttendance !== checkInsData.data.totalCheckedIn) {
-              return {
-                ...prevStats,
-                todayAttendance: checkInsData.data.totalCheckedIn,
-              };
-            }
-            return prevStats;
-          });
+        if (bundleRes.status === 304) {
+          if (loadReqId === dashboardReqIdRef.current) setLoading(false);
+          return;
         }
 
-        // Set dashboard data (stats already set above)
-        dashboardDataSnapshot = {
-          stats: statsSnapshot || {
-            totalEmployees: 0,
-            activeEmployees: 0,
-            presentToday: 0,
-            absentToday: 0,
-            onLeaveToday: 0,
-            wfhToday: 0,
-            lateCheckIns: 0,
-            leaveApprovals: 0,
-            todayAttendance: 0,
-            pendingLeaves: 0,
-            upcomingBirthdays: 0,
-          },
-          monthlyHeadcounts: monthlyHeadcountsData?.success && monthlyHeadcountsData?.data 
-            ? monthlyHeadcountsData.data 
-            : [],
-          recentActivities: recentActivitiesData?.success && recentActivitiesData?.data 
-            ? recentActivitiesData.data 
-            : [],
-          upcomingEvents: upcomingEventsData?.success && upcomingEventsData?.data 
-            ? upcomingEventsData.data 
-            : [],
-          upcomingLeavesAndFestivals: upcomingLeavesFestivalsData?.success && upcomingLeavesFestivalsData?.data 
-            ? upcomingLeavesFestivalsData.data 
-            : [],
-          // birthdayCalendar + workAnniversaryCalendar are filled by loadCalendar; keep [] here only as placeholders
-          birthdayCalendar: [],
-          workAnniversaryCalendar: [],
-          complianceReminders: complianceRemindersData?.success && complianceRemindersData?.data 
-            ? complianceRemindersData.data 
-            : [],
+        const bundleJson = bundleRes.ok ? await bundleRes.json() : null;
+        if (loadReqId !== dashboardReqIdRef.current) return;
+
+        const emptyStats = {
+          totalEmployees: 0,
+          activeEmployees: 0,
+          presentToday: 0,
+          absentToday: 0,
+          onLeaveToday: 0,
+          wfhToday: 0,
+          lateCheckIns: 0,
+          leaveApprovals: 0,
+          todayAttendance: 0,
+          pendingLeaves: 0,
+          upcomingBirthdays: 0,
         };
-        if (loadReqId !== dashboardReqIdRef.current) return;
-        // Do not wipe calendar slices if loadCalendar already populated them (effects run in parallel).
-        setDashboardData((prev) => {
-          const b = dashboardDataSnapshot.birthdayCalendar;
-          const w = dashboardDataSnapshot.workAnniversaryCalendar;
-          const bNext =
-            Array.isArray(b) && b.length > 0
-              ? b
-              : Array.isArray(prev?.birthdayCalendar) && prev.birthdayCalendar.length > 0
-                ? prev.birthdayCalendar
-                : [];
-          const wNext =
-            Array.isArray(w) && w.length > 0
-              ? w
-              : Array.isArray(prev?.workAnniversaryCalendar) && prev.workAnniversaryCalendar.length > 0
-                ? prev.workAnniversaryCalendar
-                : [];
-          return {
-            ...dashboardDataSnapshot,
-            birthdayCalendar: bNext,
-            workAnniversaryCalendar: wNext,
-          };
-        });
 
-        // Fetch command center aggregates (department distribution, trends, ratios)
-        try {
-          const ccParams = new URLSearchParams();
-          if (companyId) ccParams.append('companyId', companyId);
-          if (company) ccParams.append('company', company);
-          if (selectedDepartment && selectedDepartment !== 'all') ccParams.append('department', selectedDepartment);
-          if (selectedDate) ccParams.append('date', selectedDate);
-          const payrollCompanyForCc = getPayrollCompanyFilter(company);
-          if (payrollCompanyForCc) ccParams.append('payrollCompany', payrollCompanyForCc);
-          const ccRes = await fetch(`/api/hrms/dashboard/command-center${ccParams.toString() ? `?${ccParams.toString()}` : ''}`, {
-            cache: 'no-store',
-          });
-          const ccJson = ccRes.ok ? await ccRes.json() : null;
-          if (loadReqId !== dashboardReqIdRef.current) return;
-          if (ccJson?.success) {
-            commandCenterSnapshot = ccJson.data;
-            setCommandCenter(ccJson.data);
+        if (bundleJson?.success && bundleJson.data) {
+          const { stats: bundleStats, dashboardData: bundleDash, commandCenter: bundleCc, checkIns: bundleCi } =
+            bundleJson.data;
+
+          if (bundleStats) {
+            statsSnapshot = bundleStats;
+            setStats(bundleStats);
+          } else {
+            statsSnapshot = emptyStats;
           }
-        } catch (e) {
-          // Non-blocking
-          console.warn('[Dashboard] command-center fetch failed:', e?.message || e);
+
+          if (bundleCi?.totalCheckedIn !== undefined) {
+            setStats((prevStats) => {
+              if (prevStats && prevStats.todayAttendance !== bundleCi.totalCheckedIn) {
+                return { ...prevStats, todayAttendance: bundleCi.totalCheckedIn };
+              }
+              return prevStats;
+            });
+          }
+
+          dashboardDataSnapshot = {
+            stats: statsSnapshot || emptyStats,
+            monthlyHeadcounts: bundleDash?.monthlyHeadcounts || [],
+            recentActivities: bundleDash?.recentActivities || [],
+            upcomingEvents: bundleDash?.upcomingEvents || [],
+            upcomingLeavesAndFestivals: bundleDash?.upcomingLeavesAndFestivals || [],
+            birthdayCalendar: bundleDash?.birthdayCalendar || [],
+            workAnniversaryCalendar: bundleDash?.workAnniversaryCalendar || [],
+            complianceReminders: bundleDash?.complianceReminders || [],
+          };
+
+          setDashboardData(dashboardDataSnapshot);
+          const calMonthKey = (selectedCalendarMonth || new Date()).toISOString().slice(0, 7);
+          calendarMonthFromBundleRef.current = calMonthKey;
+
+          if (bundleCc) {
+            commandCenterSnapshot = bundleCc;
+            setCommandCenter(bundleCc);
+          }
+        } else {
+          statsSnapshot = emptyStats;
+          setStats(emptyStats);
         }
 
         // Save cache (for tab switching/back navigation)
@@ -724,7 +601,9 @@ const Dashboard = () => {
     loadData();
   }, [companyId, currentCompany, selectedDepartment, selectedDate, payrollFilterRefreshToken]);
 
-  // Calendar data (birthdays + work anniversaries): fetch only when calendar month or filters change.
+  const calendarMonthFromBundleRef = useRef(null);
+
+  // Calendar: bundle loads current month on dashboard load; refetch only when month/filters change or user refocuses.
   useEffect(() => {
     const loadCalendar = async () => {
       let calLoadReqId = 0;
@@ -752,15 +631,19 @@ const Dashboard = () => {
         calendarCompanyRetryCountRef.current = 0;
 
         const payrollCompanyKey = getPayrollCompanyFilter(company) || 'all';
+        const calMonthKey = selectedCalendarMonth ? selectedCalendarMonth.toISOString().slice(0, 7) : null;
         const calKey = JSON.stringify({
           companyId: companyId || null,
           company: company || null,
           department: selectedDepartment || 'all',
-          cal: selectedCalendarMonth ? selectedCalendarMonth.toISOString().slice(0, 7) : null,
+          cal: calMonthKey,
           refresh: calendarRefreshToken || 0,
           payrollCompany: payrollCompanyKey,
         });
         if (calendarLastKeyRef.current === calKey) return;
+
+        // Skip duplicate fetch: main bundle already included calendar for this month on first load.
+        if (!calendarRefreshToken && calendarMonthFromBundleRef.current === calMonthKey) return;
 
         calendarReqIdRef.current += 1;
         calLoadReqId = calendarReqIdRef.current;
@@ -799,31 +682,22 @@ const Dashboard = () => {
         if (calendarRefreshToken) calendarParams.append('_t', String(calendarRefreshToken));
         const calendarQueryString = calendarParams.toString();
 
-        const [birthdaysRes, anniversariesRes] = await Promise.all([
-          fetch(`/api/hrms/dashboard/birthdays${calendarQueryString ? `?${calendarQueryString}` : ''}`, {
-            cache: 'no-store',
-            headers: {
-              'Cache-Control': 'no-cache',
-              Pragma: 'no-cache',
-            },
-          }),
-          fetch(`/api/hrms/dashboard/work-anniversaries${calendarQueryString ? `?${calendarQueryString}` : ''}`, {
-            cache: 'no-store',
-            headers: {
-              'Cache-Control': 'no-cache',
-              Pragma: 'no-cache',
-            },
-          }),
-        ]);
+        const calendarRes = await fetch(
+          `/api/hrms/dashboard/calendar-bundle${calendarQueryString ? `?${calendarQueryString}` : ''}`,
+          { cache: 'no-store' }
+        );
 
         if (calLoadReqId !== calendarReqIdRef.current) return;
 
-        const birthdaysData = birthdaysRes.ok ? await birthdaysRes.json() : null;
-        const workAnniversariesData = anniversariesRes.ok ? await anniversariesRes.json() : null;
-
-        const birthdayCalendar = birthdaysData?.success && birthdaysData?.data ? birthdaysData.data : [];
+        const calendarJson = calendarRes.ok ? await calendarRes.json() : null;
+        const birthdayCalendar =
+          calendarJson?.success && calendarJson?.data?.birthdayCalendar
+            ? calendarJson.data.birthdayCalendar
+            : [];
         const workAnniversaryCalendar =
-          workAnniversariesData?.success && workAnniversariesData?.data ? workAnniversariesData.data : [];
+          calendarJson?.success && calendarJson?.data?.workAnniversaryCalendar
+            ? calendarJson.data.workAnniversaryCalendar
+            : [];
 
         if (calLoadReqId !== calendarReqIdRef.current) return;
 
@@ -870,8 +744,10 @@ const Dashboard = () => {
     loadCalendar();
   }, [companyId, currentCompany, selectedDepartment, selectedCalendarMonth, calendarRefreshToken, payrollFilterRefreshToken]);
 
-  // Fetch employees list
+  // Fetch employees + attendance only when drill-down modal opens (not on every dashboard load)
   useEffect(() => {
+    if (!showEmployeeModal) return;
+
     const fetchEmployees = async () => {
       try {
         const token = localStorage.getItem('auth_token');
@@ -917,10 +793,11 @@ const Dashboard = () => {
     };
 
     fetchEmployees();
-  }, [companyId, currentCompany, selectedDepartment, payrollFilterRefreshToken]);
+  }, [showEmployeeModal, companyId, currentCompany, selectedDepartment, payrollFilterRefreshToken]);
 
-  // Fetch attendance data for employee modal
   useEffect(() => {
+    if (!showEmployeeModal) return;
+
     const fetchAttendance = async () => {
       try {
         const token = localStorage.getItem('auth_token');
@@ -979,7 +856,7 @@ const Dashboard = () => {
     };
 
     fetchAttendance();
-  }, [companyId, currentCompany, selectedDate, selectedDepartment, payrollFilterRefreshToken]);
+  }, [showEmployeeModal, companyId, currentCompany, selectedDate, selectedDepartment, payrollFilterRefreshToken]);
 
   // Filter employees by status
   const getFilteredEmployees = (filterType) => {

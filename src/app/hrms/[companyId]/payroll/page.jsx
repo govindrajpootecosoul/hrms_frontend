@@ -776,34 +776,19 @@ export default function PayrollPage() {
     let cancelled = false;
     setDashboardChartsLoading(true);
 
-    const months = [];
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date();
-      d.setMonth(d.getMonth() - i);
-      months.push(toMonthYear(d));
-    }
-
     (async () => {
       try {
-        const settled = await Promise.all(
-          months.map(async (my) => {
-            try {
-              const res = await fetch(
-                `/api/hrms-portal/payroll/employees-month-overview?monthYear=${encodeURIComponent(
-                  my
-                )}&company=${encodeURIComponent(company)}`,
-                { headers: { 'x-company': company }, cache: 'no-store' }
-              );
-              const j = await res.json().catch(() => null);
-              if (j?.success && Array.isArray(j?.data?.employees)) {
-                return { monthYear: my, employees: j.data.employees };
-              }
-              return { monthYear: my, employees: [] };
-            } catch {
-              return { monthYear: my, employees: [] };
-            }
-          })
+        const res = await fetch(
+          `/api/hrms-portal/payroll/employees-multi-month-overview?monthCount=6&company=${encodeURIComponent(company)}`,
+          { headers: { 'x-company': company }, cache: 'no-store' }
         );
+        const j = await res.json().catch(() => null);
+        const settled = Array.isArray(j?.data?.months)
+          ? j.data.months.map((m) => ({
+              monthYear: m.monthYear,
+              employees: Array.isArray(m.employees) ? m.employees : [],
+            }))
+          : [];
         if (!cancelled) setDashboardMultiMonth(settled);
       } finally {
         if (!cancelled) setDashboardChartsLoading(false);

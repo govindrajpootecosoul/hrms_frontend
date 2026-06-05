@@ -329,11 +329,6 @@ const AttendanceLeaveManagePage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusFilter, companyId, currentCompany, employees]);
 
-  // Fetch stats separately when needed
-  useEffect(() => {
-    fetchLeaveStats();
-  }, [companyId, currentCompany]);
-
   // Filter leave requests
   const filteredRequests = leaveRequests.filter(request => {
     const matchesStatus = statusFilter === 'all' || request.status.toLowerCase() === statusFilter.toLowerCase();

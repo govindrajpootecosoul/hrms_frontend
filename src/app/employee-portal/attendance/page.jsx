@@ -10,7 +10,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AlarmClock, BarChart3, CalendarDays, Clock4, Percent, Send, Timer } from 'lucide-react';
 import { eachDayOfInterval, endOfMonth, format, getDaysInMonth, isWeekend, startOfMonth, subMonths } from 'date-fns';
-import { API_BASE_URL } from '@/lib/utils/constants';
+import { API_BASE_URL, CHECKIN_STATUS_POLL_MS } from '@/lib/utils/constants';
+import { usePageVisible } from '@/lib/hooks/usePageVisible';
 
 const legendMeta = [
   { key: 'present', label: 'Present', dot: 'bg-emerald-500' },
@@ -228,6 +229,7 @@ function baseMinutesFromCheckinStatus({ status, checkInTime, totalMinutes, nowDa
 }
 
 export default function EmployeeAttendancePage() {
+  const pageVisible = usePageVisible();
   const { user } = useAuth();
   const [attendanceData, setAttendanceData] = useState(null);
   const [loadingData, setLoadingData] = useState(false);
@@ -543,11 +545,12 @@ export default function EmployeeAttendancePage() {
   };
 
   useEffect(() => {
+    if (!pageVisible) return undefined;
     fetchStatus();
-    const interval = setInterval(fetchStatus, 10000);
+    const interval = setInterval(fetchStatus, CHECKIN_STATUS_POLL_MS);
     return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.employeeId, selectedCompany, serverOffsetMs]);
+  }, [pageVisible, user?.employeeId, selectedCompany, serverOffsetMs]);
 
   // Handle attendance request submission
   const handleSubmitRequest = async (type) => {

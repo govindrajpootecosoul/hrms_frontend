@@ -143,85 +143,15 @@ export async function GET(request) {
       console.log('Admin check-ins endpoint not available, fetching from employee portal data');
     }
 
-    // Fallback: Fetch employees and then get their check-in status
-    const employeesResponse = await fetch(
-      `${API_BASE_URL}/admin-users${company ? `?company=${encodeURIComponent(company)}` : ''}`
-    );
-
-    if (!employeesResponse.ok) {
-      throw new Error('Failed to fetch employees');
-    }
-
-    const employeesData = await employeesResponse.json();
-    const employees = employeesData.success ? employeesData.users : employeesData;
-
-    if (!Array.isArray(employees)) {
-      return NextResponse.json({
-        success: true,
-        data: {
-          date,
-          totalCheckedIn: 0,
-          totalCheckedOut: 0,
-          checkIns: [],
-        },
-      });
-    }
-
-    // Fetch check-in data for each employee (check all employees, not just 30)
-    // Use Promise.allSettled to handle failures gracefully
-    const checkInsPromises = employees.map(async (emp) => {
-      try {
-        const employeeId = emp.employeeId || emp._id;
-        if (!employeeId) return null;
-
-        // Use backend endpoint directly (backend uses /api/employee, not /api/employee-portal)
-        const statusUrl = `${API_BASE_URL}/employee/checkin/status?employeeId=${encodeURIComponent(employeeId)}${company ? `&company=${encodeURIComponent(company)}` : ''}`;
-        const statusRes = await fetch(statusUrl);
-
-        if (statusRes.ok) {
-          const statusData = await statusRes.json();
-          if (statusData?.success && statusData?.data) {
-            const checkInData = statusData.data;
-            const checkInDate = checkInData.checkInTime 
-              ? new Date(checkInData.checkInTime).toISOString().split('T')[0]
-              : null;
-
-            // Only include if it's for the requested date
-            if (checkInDate === date || (date === new Date().toISOString().split('T')[0] && checkInData.status === 'checked-in')) {
-              return {
-                employeeId: employeeId,
-                employeeName: emp.name || 'Unknown',
-                department: emp.department || 'N/A',
-                checkInTime: checkInData.checkInTime,
-                checkOutTime: checkInData.checkOutTime,
-                totalMinutes: checkInData.totalMinutes || 0,
-                status: checkInData.status,
-                date: checkInDate || date,
-              };
-            }
-          }
-        }
-      } catch (err) {
-        console.error(`Error fetching check-in for employee ${emp.employeeId}:`, err);
-        return null;
-      }
-      return null;
-    });
-
-    const checkInsResults = await Promise.all(checkInsPromises);
-    const checkIns = checkInsResults.filter(item => item !== null);
-
-    const totalCheckedIn = checkIns.filter(c => c.status === 'checked-in').length;
-    const totalCheckedOut = checkIns.filter(c => c.status === 'checked-out' && c.checkOutTime).length;
-
+    console.warn('[checkins route] Falling back to empty result; attendance endpoint unavailable.');
     return NextResponse.json({
       success: true,
       data: {
         date,
-        totalCheckedIn,
-        totalCheckedOut,
-        totalEmployees: employees.length,
-        checkIns,
+        totalCheckedIn: 0,
+        totalCheckedOut: 0,
+        totalEmployees: 0,
+        checkIns: [],
       },
     });
   } catch (error) {

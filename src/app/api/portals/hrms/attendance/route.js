@@ -8,6 +8,8 @@ export async function GET(request) {
     const company = searchParams.get('company') || request.headers.get('x-company');
     const companyId = searchParams.get('companyId');
     const date = searchParams.get('date');
+    const startDate = searchParams.get('startDate');
+    const endDate = searchParams.get('endDate');
     const department = searchParams.get('department');
     const payrollCompany = searchParams.get('payrollCompany');
 
@@ -15,6 +17,12 @@ export async function GET(request) {
     const params = new URLSearchParams();
     if (date) {
       params.append('date', date);
+    }
+    if (startDate) {
+      params.append('startDate', startDate);
+    }
+    if (endDate) {
+      params.append('endDate', endDate);
     }
     if (company) {
       params.append('company', company);

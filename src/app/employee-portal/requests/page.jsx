@@ -206,13 +206,12 @@ export default function EmployeeRequestsPage() {
     fetchLeaveRequests();
   }, [user]);
 
-  // Refresh leave requests periodically (every 30 seconds) to get latest status
   useEffect(() => {
     if (!user?.employeeId) return;
-    
+
     const interval = setInterval(() => {
       fetchLeaveRequests();
-    }, 30000); // Refresh every 30 seconds
+    }, 60000);
 
     return () => clearInterval(interval);
   }, [user]);

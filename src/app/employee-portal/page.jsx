@@ -6,7 +6,12 @@ import { useAuth } from '@/lib/context/AuthContext';
 import Card from '@/components/common/Card';
 import Button from '@/components/common/Button';
 import Badge from '@/components/common/Badge';
-import { API_BASE_URL } from '@/lib/utils/constants';
+import {
+  API_BASE_URL,
+  DEPARTMENT_TEAM_POLL_MS,
+  PENDING_REQUESTS_POLL_MS,
+} from '@/lib/utils/constants';
+import { usePageVisible } from '@/lib/hooks/usePageVisible';
 import { getCompanyFromEmail } from '@/lib/config/database.config';
 import {
   Bell,
@@ -98,6 +103,7 @@ function QuickAction({ icon: Icon, label, onClick, disabled = false }) {
 const EmployeePortalHome = () => {
   const { user } = useAuth();
   const router = useRouter();
+  const pageVisible = usePageVisible();
   const [dashboardData, setDashboardData] = useState(null);
   const [loadingData, setLoadingData] = useState(false);
   const [checkInHistory, setCheckInHistory] = useState([]);
@@ -228,6 +234,8 @@ const EmployeePortalHome = () => {
 
   // Same-department team list (P/A; managers also see check-in time)
   useEffect(() => {
+    if (!pageVisible) return undefined;
+
     const fetchDepartmentTeam = async () => {
       if (!user?.employeeId) return;
       try {
@@ -258,9 +266,9 @@ const EmployeePortalHome = () => {
     };
 
     fetchDepartmentTeam();
-    const interval = setInterval(fetchDepartmentTeam, 60000);
+    const interval = setInterval(fetchDepartmentTeam, DEPARTMENT_TEAM_POLL_MS);
     return () => clearInterval(interval);
-  }, [user?.employeeId, user?.id, selectedCompany]);
+  }, [pageVisible, user?.employeeId, user?.id, selectedCompany]);
 
   // Fetch check-in history from backend
   useEffect(() => {
@@ -300,6 +308,8 @@ const EmployeePortalHome = () => {
 
   // Fetch pending leave requests count
   useEffect(() => {
+    if (!pageVisible) return undefined;
+
     const fetchPendingRequestsCount = async () => {
       if (!user?.employeeId) return;
       try {
@@ -343,9 +353,9 @@ const EmployeePortalHome = () => {
     fetchPendingRequestsCount();
     
     // Refresh every 30 seconds to get latest count
-    const interval = setInterval(fetchPendingRequestsCount, 30000);
+    const interval = setInterval(fetchPendingRequestsCount, PENDING_REQUESTS_POLL_MS);
     return () => clearInterval(interval);
-  }, [user?.employeeId, selectedCompany]);
+  }, [pageVisible, user?.employeeId, selectedCompany]);
 
   const greeting = useMemo(() => {
     const hours = new Date().getHours();

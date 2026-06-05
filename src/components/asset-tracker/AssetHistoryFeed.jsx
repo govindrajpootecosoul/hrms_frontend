@@ -5,7 +5,8 @@ import Card from '@/components/common/Card';
 import Modal from '@/components/common/Modal';
 import Button from '@/components/common/Button';
 
-const ACTIVITY_TYPES = ['checkout', 'checkin', 'maintenance'];
+import { ASSET_HISTORY_POLL_MS } from '@/lib/utils/constants';
+import { usePageVisible } from '@/lib/hooks/usePageVisible';
 
 function formatDateTime(iso) {
   if (!iso) return '';
@@ -44,6 +45,7 @@ function getActivityLabel(type) {
 }
 
 export default function AssetHistoryFeed({ companyId, company }) {
+  const pageVisible = usePageVisible();
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState([]);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -70,33 +72,23 @@ export default function AssetHistoryFeed({ companyId, company }) {
       
       console.log('[AssetHistoryFeed] Fetching history for company:', selectedCompany, 'companyId:', companyId);
       
-      // Fetch all activity types
-      const allPromises = ACTIVITY_TYPES.map(async (type) => {
-        const params = new URLSearchParams();
-        if (companyId) params.set('companyId', companyId);
-        params.set('company', selectedCompany);
-        params.set('type', type);
-        params.set('limit', '100');
+      const params = new URLSearchParams();
+      if (companyId) params.set('companyId', companyId);
+      params.set('company', selectedCompany);
+      params.set('type', 'all');
+      params.set('limit', '100');
 
-        const url = `/api/asset-tracker/history?${params.toString()}`;
-        console.log(`[AssetHistoryFeed] Fetching ${type} history:`, url);
-        
-        const res = await fetch(url);
-        const data = await res.json();
-        
-        console.log(`[AssetHistoryFeed] ${type} history response:`, { success: data?.success, count: data?.data?.length });
-        
-        if (data?.success && data.data) {
-          return (data.data || []).map(item => ({
-            ...item,
-            activityType: type,
-          }));
-        }
-        return [];
-      });
+      const url = `/api/asset-tracker/history?${params.toString()}`;
+      const res = await fetch(url);
+      const data = await res.json();
 
-      const allResults = await Promise.all(allPromises);
-      const allItems = allResults.flat();
+      const allItems =
+        data?.success && data.data
+          ? (data.data || []).map((item) => ({
+              ...item,
+              activityType: item.type || item.activityType || 'checkout',
+            }))
+          : [];
       
       console.log('[AssetHistoryFeed] Total items fetched:', allItems.length);
       
@@ -122,6 +114,8 @@ export default function AssetHistoryFeed({ companyId, company }) {
   };
 
   useEffect(() => {
+    if (!pageVisible) return undefined;
+
     let cancelled = false;
 
     const loadHistory = async () => {
@@ -131,12 +125,11 @@ export default function AssetHistoryFeed({ companyId, company }) {
 
     loadHistory();
 
-    // Auto-refresh every 10 seconds
     const intervalId = setInterval(() => {
       if (!cancelled) {
         fetchHistory();
       }
-    }, 10000);
+    }, ASSET_HISTORY_POLL_MS);
 
     // Refresh when window gains focus
     const handleFocus = () => {
@@ -152,7 +145,7 @@ export default function AssetHistoryFeed({ companyId, company }) {
       window.removeEventListener('focus', handleFocus);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyId, company, refreshKey]);
+  }, [pageVisible, companyId, company, refreshKey]);
 
   // Listen for custom refresh event
   useEffect(() => {

@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Button from '@/components/common/Button';
 import { Play, Square } from 'lucide-react';
+import { CHECKIN_STATUS_POLL_MS } from '@/lib/utils/constants';
+import { usePageVisible } from '@/lib/hooks/usePageVisible';
 
 const WORKDAY_TARGET_MINUTES = 8 * 60;
 const BIOMETRIC_TIME_DRIFT_MINUTES = 6;
-const STATUS_POLL_MS = 10000;
+const STATUS_POLL_MS = CHECKIN_STATUS_POLL_MS;
 
 const getTodayKey = () => new Date().toISOString().split('T')[0];
 
@@ -69,6 +71,7 @@ function CircularProgress({ value = 0 }) {
  * without re-rendering the rest of the employee home page.
  */
 export default function AttendanceHomeCard({ employeeId, selectedCompany }) {
+  const pageVisible = usePageVisible();
   const [timeState, setTimeState] = useState({
     status: 'checked-out',
     checkInTime: null,
@@ -152,10 +155,11 @@ export default function AttendanceHomeCard({ employeeId, selectedCompany }) {
   }, [employeeId, selectedCompany, serverOffsetMs]);
 
   useEffect(() => {
+    if (!pageVisible) return undefined;
     fetchStatus();
     const interval = setInterval(fetchStatus, STATUS_POLL_MS);
     return () => clearInterval(interval);
-  }, [fetchStatus]);
+  }, [fetchStatus, pageVisible]);
 
   // Live timer tick only while checked in (checked-out time is frozen).
   useEffect(() => {

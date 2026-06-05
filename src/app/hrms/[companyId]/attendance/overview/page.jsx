@@ -165,11 +165,19 @@ const AttendanceOverviewPage = () => {
         };
 
         const datesToFetch = computeDates();
+        const rangeStart = datesToFetch[0];
+        const rangeEnd = datesToFetch[datesToFetch.length - 1];
+        const useRangeFetch = filterPeriod !== 'daily' && datesToFetch.length > 1;
 
-        const fetchForDate = async (dateStr) => {
+        const fetchAttendanceRecords = async () => {
           const params = new URLSearchParams();
-          params.append('date', dateStr);
-          params.append('_t', `${timestamp}`); // Cache-busting
+          if (useRangeFetch) {
+            params.append('startDate', rangeStart);
+            params.append('endDate', rangeEnd);
+          } else {
+            params.append('date', safeBase);
+          }
+          params.append('_t', `${timestamp}`);
           if (company) params.append('company', company);
           if (filterDepartment && filterDepartment !== 'all') params.append('department', filterDepartment);
 
@@ -178,17 +186,17 @@ const AttendanceOverviewPage = () => {
             cache: 'no-store',
           });
           if (!attendanceRes.ok) {
-            throw new Error(`Attendance fetch failed for ${dateStr}: ${attendanceRes.status}`);
+            throw new Error(`Attendance fetch failed: ${attendanceRes.status}`);
           }
           const attendanceJson = await attendanceRes.json();
           const records = attendanceJson?.success ? attendanceJson?.data?.records || [] : [];
-          return records.map((r) => ({ ...r, date: r?.date || dateStr }));
+          return records.map((r) => ({ ...r, date: r?.date || safeBase }));
         };
 
         console.log('[Attendance Overview] Fetching with company:', company, 'period:', filterPeriod, 'baseDate:', safeBase);
 
-        const [recordsByDate, statsRes] = await Promise.all([
-          Promise.all(datesToFetch.map(fetchForDate)),
+        const [flattened, statsRes] = await Promise.all([
+          fetchAttendanceRecords(),
           (() => {
             const params = new URLSearchParams();
             params.append('date', safeBase);
@@ -202,7 +210,6 @@ const AttendanceOverviewPage = () => {
           })(),
         ]);
 
-        const flattened = recordsByDate.flat();
         console.log(`[Attendance Overview] Setting ${flattened.length} attendance records across ${datesToFetch.length} day(s)`);
         setAttendance(flattened);
 

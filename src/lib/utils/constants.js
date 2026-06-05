@@ -46,3 +46,9 @@ export const FILE_LIMITS = {
 };
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
+
+/** Shared polling intervals (ms) — reduces server load while keeping live updates. */
+export const CHECKIN_STATUS_POLL_MS = 30000;
+export const DEPARTMENT_TEAM_POLL_MS = 90000;
+export const PENDING_REQUESTS_POLL_MS = 60000;
+export const ASSET_HISTORY_POLL_MS = 30000;

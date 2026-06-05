@@ -329,11 +329,6 @@ const AttendanceLeaveOverviewPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId, currentCompany, employees]);
 
-  // Fetch stats separately when needed
-  useEffect(() => {
-    fetchLeaveStats();
-  }, [companyId, currentCompany]);
-
   // Fetch leave overview data
   useEffect(() => {
     const fetchLeaveOverview = async () => {
