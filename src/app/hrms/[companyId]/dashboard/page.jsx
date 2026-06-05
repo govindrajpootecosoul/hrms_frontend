@@ -262,8 +262,6 @@ const Dashboard = () => {
   const dashboardReqIdRef = useRef(0);
   const calendarLastKeyRef = useRef('');
   const calendarReqIdRef = useRef(0);
-  const calendarAutoRetryRef = useRef(false);
-  const calendarCompanyRetryCountRef = useRef(0);
   const DASHBOARD_CACHE_KEY = 'hrms_dashboard_cache_v1';
   const CALENDAR_CACHE_KEY = 'hrms_dashboard_calendar_cache_v1';
 
@@ -617,18 +615,7 @@ const Dashboard = () => {
             (companyId ? sessionStorage.getItem(`company_${companyId}`) : null);
         }
 
-        // On initial mount, company context can arrive slightly later than dashboard render.
-        // Avoid caching/locking an empty-company calendar request; auto-retry briefly.
-        if (!company) {
-          if (calendarCompanyRetryCountRef.current < 8) {
-            calendarCompanyRetryCountRef.current += 1;
-            setTimeout(() => {
-              setCalendarRefreshToken(Date.now());
-            }, 400);
-          }
-          return;
-        }
-        calendarCompanyRetryCountRef.current = 0;
+        if (!company) return;
 
         const payrollCompanyKey = getPayrollCompanyFilter(company) || 'all';
         const calMonthKey = selectedCalendarMonth ? selectedCalendarMonth.toISOString().slice(0, 7) : null;
@@ -642,8 +629,11 @@ const Dashboard = () => {
         });
         if (calendarLastKeyRef.current === calKey) return;
 
-        // Skip duplicate fetch: main bundle already included calendar for this month on first load.
-        if (!calendarRefreshToken && calendarMonthFromBundleRef.current === calMonthKey) return;
+        // Initial dashboard load: calendar comes from /dashboard/bundle — never call calendar-bundle here.
+        if (!calendarRefreshToken) {
+          if (calendarMonthFromBundleRef.current === null) return;
+          if (calendarMonthFromBundleRef.current === calMonthKey) return;
+        }
 
         calendarReqIdRef.current += 1;
         calLoadReqId = calendarReqIdRef.current;
@@ -707,19 +697,6 @@ const Dashboard = () => {
           workAnniversaryCalendar,
         }));
 
-        // If first load resolves to empty (often due to startup race with company context),
-        // auto-trigger a one-time revalidation so data appears without manual refresh.
-        if (
-          !calendarAutoRetryRef.current &&
-          birthdayCalendar.length === 0 &&
-          workAnniversaryCalendar.length === 0
-        ) {
-          calendarAutoRetryRef.current = true;
-          setTimeout(() => {
-            setCalendarRefreshToken(Date.now());
-          }, 350);
-        }
-
         if (typeof window !== 'undefined') {
           if (calLoadReqId !== calendarReqIdRef.current) return;
           try {
@@ -742,7 +719,7 @@ const Dashboard = () => {
     };
 
     loadCalendar();
-  }, [companyId, currentCompany, selectedDepartment, selectedCalendarMonth, calendarRefreshToken, payrollFilterRefreshToken]);
+  }, [companyId, currentCompany, selectedDepartment, selectedCalendarMonth, calendarRefreshToken]);
 
   // Fetch employees + attendance only when drill-down modal opens (not on every dashboard load)
   useEffect(() => {

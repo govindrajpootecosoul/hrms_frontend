@@ -3,10 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "predev": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/fix-next-dev-lock.ps1",
+    "predev": "node scripts/fix-next-dev-lock.js",
     "dev": "node scripts/run-next-dev.js",
-    "dev:fix": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/fix-next-dev-lock.ps1",
-    "dev:fresh": "npm run dev:fix && node scripts/run-next-dev.js",
+    "dev:fix": "node scripts/fix-next-dev-lock.js",
+    "dev:fresh": "node scripts/fix-next-dev-lock.js && node scripts/run-next-dev.js",
     "build": "next build",
     "start": "node scripts/run-next-start.js",
     "lint": "eslint"

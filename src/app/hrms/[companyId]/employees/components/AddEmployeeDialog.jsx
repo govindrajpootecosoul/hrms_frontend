@@ -6,6 +6,7 @@ import Modal from '@/components/common/Modal';
 import Button from '@/components/common/Button';
 import Input from '@/components/common/Input';
 import { API_BASE_URL } from '@/lib/utils/constants';
+import { HRMS_EMPLOYEE_LOCATIONS } from '@/lib/portals/hrms/constants';
 
 const PHASES = [
   { id: 1, name: 'Basic Details', fields: ['fullName', 'email', 'phone', 'dateOfBirth', 'gender'] },
@@ -47,7 +48,14 @@ const PHASES = [
   { id: 4, name: 'Bank & Insurance', fields: ['bankAccount', 'ifsc', 'pan', 'aadhaar', 'uan', 'esiNo', 'pfNo'] },
 ];
 
-export default function AddEmployeeDialog({ open, onOpenChange, onSave, existingEmployees = [], employeeToEdit = null }) {
+export default function AddEmployeeDialog({
+  open,
+  onOpenChange,
+  onSave,
+  existingEmployees = [],
+  employeeToEdit = null,
+  locationOptions = HRMS_EMPLOYEE_LOCATIONS,
+}) {
   const [currentPhase, setCurrentPhase] = useState(1);
   const [departments, setDepartments] = useState([]);
   const [loadingDepartments, setLoadingDepartments] = useState(false);
@@ -898,13 +906,14 @@ export default function AddEmployeeDialog({ open, onOpenChange, onSave, existing
                 } focus:ring-2 focus:ring-blue-500 focus:border-blue-500`}
               >
                 <option value="">Select Location</option>
-                <option value="Bangalore">Bangalore</option>
-                <option value="Mumbai">Mumbai</option>
-                <option value="Delhi">Delhi</option>
-                <option value="Noida">Noida</option>
-                <option value="Hyderabad">Hyderabad</option>
-                <option value="Pune">Pune</option>
-                <option value="Chennai">Chennai</option>
+                {locationOptions.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+                {formData.location && !locationOptions.includes(formData.location) && (
+                  <option value={formData.location}>{formData.location}</option>
+                )}
               </select>
               {errors.location && <p className="text-sm text-red-500 mt-1">{errors.location}</p>}
             </div>

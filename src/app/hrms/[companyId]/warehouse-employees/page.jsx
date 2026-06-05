@@ -30,6 +30,7 @@ import AddEmployeeDialog from '../employees/components/AddEmployeeDialog';
 import ConfirmationDialog from '../employees/components/ConfirmationDialog';
 import ViewEmployeeDetailsDialog from '../employees/components/ViewEmployeeDetailsDialog';
 import { API_BASE_URL } from '@/lib/utils/constants';
+import { HRMS_WAREHOUSE_LOCATIONS } from '@/lib/portals/hrms/constants';
 import { useAuth } from '@/lib/context/AuthContext';
 import { getCompanyFromEmail } from '@/lib/config/database.config';
 
@@ -1876,6 +1877,7 @@ export default function WarehouseEmployeesPage() {
         onSave={handleSaveEmployee}
         existingEmployees={employees}
         employeeToEdit={employeeToEdit}
+        locationOptions={HRMS_WAREHOUSE_LOCATIONS}
       />
 
       <ConfirmationDialog
