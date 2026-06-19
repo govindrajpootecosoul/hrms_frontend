@@ -5,12 +5,12 @@ import { Clock, Move, RotateCcw, Trophy } from 'lucide-react';
 import Button from '@/components/common/Button';
 import Confetti from './Confetti';
 import MemoryCard from './MemoryCard';
-import { CARD_SYMBOLS, FLIP_BACK_DELAY_MS, GRID_COLS } from './constants';
+import { CARD_PAIRS, FLIP_BACK_DELAY_MS, GRID_COLS } from './constants';
 import { createDeck, formatTime, getBestScore, saveBestScore } from './utils';
 import './memory-match.css';
 
 export default function MemoryMatchGame({ storageKey = 'memoryMatch_best' }) {
-  const [cards, setCards] = useState(() => createDeck(CARD_SYMBOLS));
+  const [cards, setCards] = useState(() => createDeck(CARD_PAIRS));
   const [isLocked, setIsLocked] = useState(false);
   const [moves, setMoves] = useState(0);
   const [seconds, setSeconds] = useState(0);
@@ -41,7 +41,7 @@ export default function MemoryMatchGame({ storageKey = 'memoryMatch_best' }) {
   }, [cards, moves, seconds, hasWon, storageKey]);
 
   const resetGame = useCallback(() => {
-    setCards(createDeck(CARD_SYMBOLS));
+    setCards(createDeck(CARD_PAIRS));
     setIsLocked(false);
     setMoves(0);
     setSeconds(0);
@@ -77,7 +77,7 @@ export default function MemoryMatchGame({ storageKey = 'memoryMatch_best' }) {
           const [first, second] = flipped;
 
           setTimeout(() => {
-            if (first.symbol === second.symbol) {
+            if (first.pairKey === second.pairKey) {
               setCards((current) =>
                 current.map((card) =>
                   card.id === first.id || card.id === second.id

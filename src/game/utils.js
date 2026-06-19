@@ -10,11 +10,17 @@ export function shuffleArray(items) {
   return array;
 }
 
-export function createDeck(symbols) {
-  const pairs = shuffleArray([...symbols, ...symbols]);
-  return pairs.map((symbol, index) => ({
+/**
+ * @param {Array<{ key: string, label?: string, emoji?: string, image?: string }>} pairs
+ */
+export function createDeck(pairs) {
+  const doubled = shuffleArray(pairs.flatMap((pair) => [pair, pair]));
+  return doubled.map((pair, index) => ({
     id: index,
-    symbol,
+    pairKey: pair.key,
+    label: pair.label || pair.key,
+    emoji: pair.image ? null : (pair.emoji || '?'),
+    image: pair.image || null,
     isFlipped: false,
     isMatched: false,
   }));

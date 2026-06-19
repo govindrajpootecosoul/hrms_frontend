@@ -1,8 +1,12 @@
 'use client';
 
+import Image from 'next/image';
+import { CARD_BACK } from './constants';
+
 export default function MemoryCard({ card, onClick, disabled }) {
   const isFaceUp = card.isFlipped || card.isMatched;
   const isInteractive = !disabled && !card.isMatched && !card.isFlipped;
+  const faceLabel = card.label || card.pairKey || 'card';
 
   return (
     <button
@@ -15,7 +19,7 @@ export default function MemoryCard({ card, onClick, disabled }) {
         isInteractive ? 'cursor-pointer' : 'cursor-default',
         card.isMatched ? 'opacity-90' : '',
       ].join(' ')}
-      aria-label={isFaceUp ? `Matched card ${card.symbol}` : 'Hidden card'}
+      aria-label={isFaceUp ? `Matched card ${faceLabel}` : 'Hidden card'}
     >
       <div
         className={[
@@ -25,12 +29,35 @@ export default function MemoryCard({ card, onClick, disabled }) {
         ].join(' ')}
       >
         <div className="memory-card-face memory-card-back">
-          <span className="text-2xl font-bold text-indigo-500/80 sm:text-3xl">?</span>
+          {CARD_BACK.image ? (
+            <Image
+              src={CARD_BACK.image}
+              alt=""
+              width={80}
+              height={80}
+              className="memory-card-image"
+              aria-hidden
+            />
+          ) : (
+            <span className="text-2xl font-bold text-indigo-500/80 sm:text-3xl">
+              {CARD_BACK.emoji || '?'}
+            </span>
+          )}
         </div>
         <div className="memory-card-face memory-card-front">
-          <span className="text-3xl sm:text-4xl" role="img" aria-hidden="true">
-            {card.symbol}
-          </span>
+          {card.image ? (
+            <Image
+              src={card.image}
+              alt={faceLabel}
+              width={96}
+              height={96}
+              className="memory-card-image"
+            />
+          ) : (
+            <span className="text-3xl sm:text-4xl" role="img" aria-hidden="true">
+              {card.emoji}
+            </span>
+          )}
         </div>
       </div>
     </button>
