@@ -3,19 +3,13 @@
 import { useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Mail, Lock, KeyRound, ArrowLeft } from 'lucide-react';
-import { API_BASE_URL } from '@/lib/utils/constants';
+import { resetPasswordWithOtp } from '@/lib/authPasswordReset';
 import { useToast } from '@/components/common/Toast';
 import Button from '@/components/common/Button';
 import Input from '@/components/common/Input';
 import Card from '@/components/common/Card';
 import { Globe } from '@/components/visuals/Globe';
 import { LogoCarousel } from '@/components/visuals/LogoCarousel';
-
-function getApiBaseUrl() {
-  const raw = API_BASE_URL && String(API_BASE_URL).trim();
-  if (!raw) return null;
-  return raw.replace(/\/$/, '');
-}
 
 function ResetPasswordForm() {
   const router = useRouter();
@@ -56,30 +50,14 @@ function ResetPasswordForm() {
     e.preventDefault();
     if (!validate()) return;
 
-    const apiBase = getApiBaseUrl();
-    if (!apiBase) {
-      toast.error('API URL is not configured');
-      return;
-    }
-
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/auth/reset-password`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: formData.email,
-          otp: formData.otp,
-          password: formData.password,
-          confirmPassword: formData.confirmPassword,
-        }),
+      const data = await resetPasswordWithOtp({
+        email: formData.email,
+        otp: formData.otp,
+        password: formData.password,
+        confirmPassword: formData.confirmPassword,
       });
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to reset password');
-      }
-
       toast.success(data.message || 'Password updated successfully');
       router.push('/login');
     } catch (err) {

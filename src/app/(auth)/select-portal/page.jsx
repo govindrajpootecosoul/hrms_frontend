@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Building2, LogOut } from 'lucide-react';
+import { ArrowRight, Building2, Gamepad2, LogOut } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
 import { useCompany } from '@/lib/context/CompanyContext';
 import Button from '@/components/common/Button';
 import Card from '@/components/common/Card';
 import Modal from '@/components/common/Modal';
+import { MemoryMatchGame, STORAGE_KEY_PREFIX } from '@/game';
 // Background removed for static light theme
 
 const PortalSelectionPage = () => {
@@ -15,6 +16,11 @@ const PortalSelectionPage = () => {
   const { user, isAuthenticated, logout } = useAuth();
   const { currentCompany, companies, selectCompany, loadCompanies } = useCompany();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [showMemoryGame, setShowMemoryGame] = useState(false);
+
+  const memoryGameStorageKey = user?.email
+    ? `${STORAGE_KEY_PREFIX}_${user.email}`
+    : STORAGE_KEY_PREFIX;
 
   // Portal mapping - maps select portal identifiers to admin portal names
   const portalIdentifierToName = {
@@ -140,6 +146,13 @@ const PortalSelectionPage = () => {
       
       {/* Admin Portal Button and Logout Icon - Top Right */}
       <div className="fixed top-4 right-4 z-50 flex items-center gap-3">
+        <Button
+          onClick={() => setShowMemoryGame(true)}
+          className="bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg hover:shadow-xl transition-all duration-300"
+          icon={<Gamepad2 className="w-4 h-4" />}
+        >
+          Memory Match
+        </Button>
         {user?.role === 'superadmin' && (
           <Button
             onClick={() => router.push('/admin-portal')}
@@ -157,6 +170,15 @@ const PortalSelectionPage = () => {
           <LogOut className="w-5 h-5" />
         </button>
       </div>
+
+      <Modal
+        isOpen={showMemoryGame}
+        onClose={() => setShowMemoryGame(false)}
+        title="Memory Match"
+        size="lg"
+      >
+        <MemoryMatchGame storageKey={memoryGameStorageKey} />
+      </Modal>
 
       {/* Logout Confirmation Modal */}
       <Modal

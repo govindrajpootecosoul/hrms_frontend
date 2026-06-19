@@ -3,19 +3,13 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Mail, ArrowLeft } from 'lucide-react';
-import { API_BASE_URL } from '@/lib/utils/constants';
+import { requestPasswordResetOtp } from '@/lib/authPasswordReset';
 import { useToast } from '@/components/common/Toast';
 import Button from '@/components/common/Button';
 import Input from '@/components/common/Input';
 import Card from '@/components/common/Card';
 import { Globe } from '@/components/visuals/Globe';
 import { LogoCarousel } from '@/components/visuals/LogoCarousel';
-
-function getApiBaseUrl() {
-  const raw = API_BASE_URL && String(API_BASE_URL).trim();
-  if (!raw) return null;
-  return raw.replace(/\/$/, '');
-}
 
 export default function ForgotPasswordPage() {
   const router = useRouter();
@@ -37,25 +31,9 @@ export default function ForgotPasswordPage() {
       return;
     }
 
-    const apiBase = getApiBaseUrl();
-    if (!apiBase) {
-      toast.error('API URL is not configured');
-      return;
-    }
-
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/auth/forgot-password`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
-      });
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to send OTP');
-      }
-
+      const data = await requestPasswordResetOtp(email);
       toast.success(data.message || 'OTP sent to your email');
       router.push(`/reset-password?email=${encodeURIComponent(email)}`);
     } catch (err) {
