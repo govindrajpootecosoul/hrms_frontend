@@ -14,16 +14,17 @@ const Input = forwardRef(({
   disabled = false,
   icon,
   iconPosition = 'left',
+  suffix,
   className = '',
   ...props
 }, ref) => {
   const inputId = useId();
   
-  const base = 'w-full px-4 py-3 rounded-xl focus:ring-2 transition-all duration-200 border border-neutral-300 bg-white text-neutral-900 placeholder-neutral-400 focus:border-primary-300 focus:ring-primary-200';
+  const base = 'w-full px-4 py-3 rounded-xl focus:ring-2 transition-all duration-200 border border-neutral-300 bg-white text-neutral-900 placeholder-neutral-400 focus:border-primary-300 focus:ring-primary-200 auth-input-clean';
   const errorRing = error ? 'border-red-500 focus:ring-red-500' : '';
   const disabledStyles = disabled ? 'bg-gray-100 cursor-not-allowed' : '';
   const paddingIconLeft = icon && iconPosition === 'left' ? 'pl-12' : '';
-  const paddingIconRight = icon && iconPosition === 'right' ? 'pr-12' : '';
+  const paddingIconRight = (icon && iconPosition === 'right') || suffix ? 'pr-12' : '';
   const inputClasses = `
     ${base} ${errorRing} ${disabledStyles} ${paddingIconLeft} ${paddingIconRight} ${className}
   `.trim();
@@ -63,11 +64,17 @@ const Input = forwardRef(({
           {...props}
         />
         
-        {icon && iconPosition === 'right' && (
+        {icon && iconPosition === 'right' && !suffix && (
           <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
             <span className="text-neutral-400 w-4 h-4">
               {icon}
             </span>
+          </div>
+        )}
+
+        {suffix && (
+          <div className="absolute inset-y-0 right-0 pr-3 flex items-center">
+            {suffix}
           </div>
         )}
       </div>

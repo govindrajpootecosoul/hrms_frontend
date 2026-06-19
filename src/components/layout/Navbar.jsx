@@ -31,6 +31,13 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
   const payrollFilterButtonRef = useRef(null);
   const pathname = usePathname();
   const router = useRouter();
+
+  // Notifications state
+  const [notifications, setNotifications] = useState([]);
+  const [isNotificationMenuOpen, setIsNotificationMenuOpen] = useState(false);
+  const [notificationMenuPosition, setNotificationMenuPosition] = useState({ top: 0, left: 0 });
+  const bellButtonRef = useRef(null);
+  const unreadCount = notifications.filter(n => !n.isRead).length;
   const isActive = (path, exactMatchOnly = false) => {
     if (!path || !pathname) return false;
     
@@ -207,7 +214,7 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
 
   // Close dropdown when clicking outside
   useEffect(() => {
-    if (!openDropdown && !isProfileMenuOpen && !isPayrollCompanyMenuOpen) return;
+    if (!openDropdown && !isProfileMenuOpen && !isPayrollCompanyMenuOpen && !isNotificationMenuOpen) return;
     
     const handleClickOutside = (event) => {
       const target = event.target;
@@ -232,6 +239,16 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
         }
       }
 
+      // Handle notification menu
+      if (isNotificationMenuOpen) {
+        const clickedNotificationMenu = target.closest('[data-notification-menu]');
+        const clickedNotificationButton = target.closest('[data-notification-button]');
+        
+        if (!clickedNotificationMenu && !clickedNotificationButton) {
+          setIsNotificationMenuOpen(false);
+        }
+      }
+
       if (isPayrollCompanyMenuOpen) {
         const clickedPayrollMenu = target.closest('[data-payroll-company-menu]');
         const clickedPayrollTrigger = target.closest('[data-payroll-company-trigger]');
@@ -250,7 +267,163 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
       clearTimeout(timeoutId);
       document.removeEventListener('mousedown', handleClickOutside, true);
     };
-  }, [openDropdown, isProfileMenuOpen, isPayrollCompanyMenuOpen, menuItems, pathname]);
+  }, [openDropdown, isProfileMenuOpen, isPayrollCompanyMenuOpen, isNotificationMenuOpen, menuItems, pathname]);
+
+  // Update notification menu position on scroll/resize
+  useEffect(() => {
+    if (!isNotificationMenuOpen) return;
+    
+    const updatePosition = () => {
+      if (bellButtonRef.current) {
+        const rect = bellButtonRef.current.getBoundingClientRect();
+        setNotificationMenuPosition({
+          top: rect.bottom + 8,
+          left: Math.max(8, rect.right - 320)
+        });
+      }
+    };
+    
+    updatePosition();
+    window.addEventListener('scroll', updatePosition, true);
+    window.addEventListener('resize', updatePosition);
+    
+    return () => {
+      window.removeEventListener('scroll', updatePosition, true);
+      window.removeEventListener('resize', updatePosition);
+    };
+  }, [isNotificationMenuOpen]);
+
+  // Fetch notifications helper
+  const resolveNotificationCompany = () => {
+    if (selectedCompany) return selectedCompany;
+    if (typeof window !== 'undefined') {
+      const fromSession = sessionStorage.getItem('selectedCompany') || sessionStorage.getItem('adminSelectedCompany');
+      if (fromSession) return fromSession;
+    }
+    if (user?.company) return user.company;
+    if (currentCompany?.name) return currentCompany.name;
+    return null;
+  };
+
+  const fetchNotifications = async () => {
+    if (!user) return;
+    try {
+      const token = localStorage.getItem('auth_token');
+      const company = resolveNotificationCompany();
+
+      const params = new URLSearchParams();
+      if (company) params.append('company', company);
+
+      const headers = {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      };
+      if (company) headers['x-company'] = company;
+
+      const res = await fetch(`/api/portals/employee-portal/notifications?${params.toString()}`, { headers });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.success && Array.isArray(json?.data)) {
+          setNotifications(json.data);
+        }
+      }
+    } catch (err) {
+      console.error('[Navbar Notifications Fetch] Error:', err);
+    }
+  };
+
+  useEffect(() => {
+    fetchNotifications();
+    
+    const interval = setInterval(() => {
+      fetchNotifications();
+    }, 20000); // Poll every 20 seconds
+    
+    return () => clearInterval(interval);
+  }, [user, selectedCompany, currentCompany]);
+
+  const handleMarkAsRead = async (notificationId) => {
+    try {
+      const token = localStorage.getItem('auth_token');
+      const company = resolveNotificationCompany();
+      if (!company && !token) return;
+
+      const headers = {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      };
+      if (company) headers['x-company'] = company;
+
+      const companyQs = company ? `?company=${encodeURIComponent(company)}` : '';
+      const res = await fetch(`/api/portals/employee-portal/notifications/${notificationId}/read${companyQs}`, {
+        method: 'POST',
+        headers
+      });
+      if (res.ok) {
+        setNotifications(prev => prev.map(n => n.id === notificationId ? { ...n, isRead: true } : n));
+      }
+    } catch (err) {
+      console.error('[Navbar Notification Read] Error:', err);
+    }
+  };
+
+  const handleMarkAllAsRead = async () => {
+    try {
+      const token = localStorage.getItem('auth_token');
+      const company = resolveNotificationCompany();
+      if (!company && !token) return;
+
+      const headers = {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      };
+      if (company) headers['x-company'] = company;
+
+      const companyQs = company ? `?company=${encodeURIComponent(company)}` : '';
+      const res = await fetch(`/api/portals/employee-portal/notifications/read-all${companyQs}`, {
+        method: 'POST',
+        headers
+      });
+      if (res.ok) {
+        setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+      }
+    } catch (err) {
+      console.error('[Navbar Notification Read All] Error:', err);
+    }
+  };
+
+  const handleNotificationClick = async (notif) => {
+    setIsNotificationMenuOpen(false);
+    
+    if (!notif.isRead) {
+      await handleMarkAsRead(notif.id);
+    }
+    
+    const companyId = typeof window !== 'undefined' ? (sessionStorage.getItem('selected_company_id') || '1') : '1';
+
+    if (notif.type?.endsWith('_request')) {
+      if (user?.role === 'admin' || user?.role === 'superadmin' || notif.audience === 'hrms_admin') {
+        router.push(`/hrms/${companyId}/leaves/manage`);
+      } else {
+        router.push('/employee-portal/requests');
+      }
+    } else if (notif.type?.startsWith('request_')) {
+      router.push('/employee-portal/requests');
+    }
+  };
+
+  const formatTimeAgo = (dateStr) => {
+    if (!dateStr) return '';
+    try {
+      const d = new Date(dateStr);
+      const diffMs = Date.now() - d.getTime();
+      const diffMins = Math.floor(diffMs / 60000);
+      if (diffMins < 1) return 'Just now';
+      if (diffMins < 60) return `${diffMins}m ago`;
+      const diffHrs = Math.floor(diffMins / 60);
+      if (diffHrs < 24) return `${diffHrs}h ago`;
+      return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    } catch {
+      return '';
+    }
+  };
 
   // Get company name (only use state, don't read sessionStorage during render to avoid hydration mismatch)
   const getCompanyName = () => {
@@ -494,9 +667,31 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
             </button>
 
             {/* Notifications */}
-            <button className="h-10 w-10 rounded-full text-white hover:bg-white/10 transition-colors flex items-center justify-center">
-              <Bell className="h-5 w-5" />
-            </button>
+            <div className="relative" data-notification-button>
+              <button 
+                ref={bellButtonRef}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (bellButtonRef.current) {
+                    const rect = bellButtonRef.current.getBoundingClientRect();
+                    setNotificationMenuPosition({
+                      top: rect.bottom + 8,
+                      left: Math.max(8, rect.right - 320)
+                    });
+                  }
+                  setIsNotificationMenuOpen(!isNotificationMenuOpen);
+                }}
+                className="h-10 w-10 rounded-full text-white hover:bg-white/10 transition-colors flex items-center justify-center relative"
+                title="Notifications"
+              >
+                <Bell className="h-5 w-5" />
+                {unreadCount > 0 && (
+                  <span className="absolute top-1.5 right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-[10px] font-bold text-white ring-2 ring-slate-900">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+            </div>
 
             {/* Profile Menu */}
             <div className="relative" data-profile-button>
@@ -570,6 +765,76 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
                       <LogOut className="h-4 w-4 text-slate-400" />
                       <span>Logout</span>
                     </button>
+                  </div>
+                </div>,
+                document.body
+              )}
+              
+              {/* Notifications Dropdown Menu */}
+              {isNotificationMenuOpen && typeof window !== 'undefined' && createPortal(
+                <div 
+                  data-notification-menu
+                  className="bg-white rounded-xl shadow-xl border border-indigo-100 py-3 px-1 w-80 max-w-[calc(100vw-24px)]"
+                  style={{ 
+                    zIndex: 10000,
+                    position: 'fixed',
+                    top: `${notificationMenuPosition.top}px`,
+                    left: `${notificationMenuPosition.left}px`
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                  }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                  }}
+                >
+                  <div className="flex items-center justify-between px-3 pb-2 border-b border-slate-100">
+                    <span className="text-sm font-semibold text-slate-900">Notifications</span>
+                    {unreadCount > 0 && (
+                      <button 
+                        onClick={handleMarkAllAsRead}
+                        className="text-xs font-medium text-indigo-600 hover:text-indigo-800 transition-colors"
+                      >
+                        Mark all as read
+                      </button>
+                    )}
+                  </div>
+                  
+                  <div className="max-h-[300px] overflow-y-auto mt-2 divide-y divide-slate-50">
+                    {notifications.length === 0 ? (
+                      <div className="py-8 text-center text-sm text-slate-500">
+                        No notifications
+                      </div>
+                    ) : (
+                      notifications.map((notif) => (
+                        <button
+                          key={notif.id}
+                          onClick={() => handleNotificationClick(notif)}
+                          className={`w-full text-left px-3 py-2.5 hover:bg-slate-50 transition-colors flex items-start gap-2.5 ${
+                            !notif.isRead ? 'bg-indigo-50/40' : ''
+                          }`}
+                        >
+                          <div className="mt-1 flex-shrink-0">
+                            {!notif.isRead ? (
+                              <span className="block h-2 w-2 rounded-full bg-indigo-600 animate-pulse" />
+                            ) : (
+                              <span className="block h-2 w-2 rounded-full bg-transparent" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-slate-900 leading-tight">
+                              {notif.title}
+                            </p>
+                            <p className="text-xs text-slate-600 mt-0.5 leading-snug">
+                              {notif.message}
+                            </p>
+                            <p className="text-[10px] text-slate-400 mt-1 font-medium">
+                              {formatTimeAgo(notif.createdAt)}
+                            </p>
+                          </div>
+                        </button>
+                      ))
+                    )}
                   </div>
                 </div>,
                 document.body

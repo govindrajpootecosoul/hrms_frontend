@@ -131,6 +131,7 @@ const LoginPage = () => {
                 required
                 icon={<Mail className="w-4 h-4" />}
                 placeholder="Enter your email"
+                autoComplete="email"
               />
 
               <Input
@@ -143,6 +144,18 @@ const LoginPage = () => {
                 required
                 icon={<Lock className="w-4 h-4" />}
                 placeholder="Enter your password"
+                autoComplete="current-password"
+                suffix={
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="text-neutral-400 hover:text-neutral-600 transition-colors"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    tabIndex={-1}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                }
               />
 
               <div className="flex items-center justify-between">
@@ -155,6 +168,7 @@ const LoginPage = () => {
                 </label>
                 <button
                   type="button"
+                  onClick={() => router.push('/forgot-password')}
                   className="text-sm text-neutral-700 hover:text-neutral-900"
                 >
                   Forgot password?

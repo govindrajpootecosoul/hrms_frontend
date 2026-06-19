@@ -143,6 +143,24 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Hide browser autofill / password-manager controls (Edge, Chrome dots on inputs) */
+.auth-input-clean::-ms-reveal,
+.auth-input-clean::-ms-clear {
+  display: none;
+}
+
+.auth-input-clean::-webkit-credentials-auto-fill-button,
+.auth-input-clean::-webkit-strong-password-auto-fill-button,
+.auth-input-clean::-webkit-contacts-auto-fill-button {
+  visibility: hidden !important;
+  display: none !important;
+  pointer-events: none;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  opacity: 0 !important;
+}
+
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
