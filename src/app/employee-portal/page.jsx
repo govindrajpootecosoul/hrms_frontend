@@ -11,6 +11,7 @@ import {
   DEPARTMENT_TEAM_POLL_MS,
   PENDING_REQUESTS_POLL_MS,
 } from '@/lib/utils/constants';
+import { dedupedFetch } from '@/lib/utils/apiFetchDedupe';
 import { usePageVisible } from '@/lib/hooks/usePageVisible';
 import { getCompanyFromEmail } from '@/lib/config/database.config';
 import {
@@ -110,7 +111,12 @@ const EmployeePortalHome = () => {
   const [departmentTeam, setDepartmentTeam] = useState(null);
   const [loadingDepartmentTeam, setLoadingDepartmentTeam] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [selectedCompany, setSelectedCompany] = useState(null);
+  const [selectedCompany, setSelectedCompany] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return sessionStorage.getItem('selectedCompany');
+    }
+    return null;
+  });
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [activeTab, setActiveTab] = useState('activities'); // activities | feeds | profile
   const [weeklyAttendance, setWeeklyAttendance] = useState([]);
@@ -130,24 +136,24 @@ const EmployeePortalHome = () => {
   // Company for API calls: profile first (any tenant), then email domain (legacy)
   useEffect(() => {
     if (!user) return;
-    const fromProfile = user.company && String(user.company).trim();
-    if (fromProfile) {
-      setSelectedCompany(fromProfile);
+    const fromUser = user.company && String(user.company).trim();
+    if (fromUser) {
+      setSelectedCompany((prev) => (prev === fromUser ? prev : fromUser));
       if (typeof window !== 'undefined') {
-        sessionStorage.setItem('selectedCompany', fromProfile);
+        sessionStorage.setItem('selectedCompany', fromUser);
       }
       return;
     }
     if (user.email) {
       const company = getCompanyFromEmail(user.email);
       if (company) {
-        setSelectedCompany(company);
+        setSelectedCompany((prev) => (prev === company ? prev : company));
         if (typeof window !== 'undefined') {
           sessionStorage.setItem('selectedCompany', company);
         }
       }
     }
-  }, [user]);
+  }, [user?.id, user?.company, user?.email]);
 
   const employeeProfile = useMemo(() => {
     if (!user) return null;
@@ -307,55 +313,61 @@ const EmployeePortalHome = () => {
   }, [user?.employeeId, selectedCompany]);
 
   // Fetch pending leave requests count
+  const employeeId = user?.employeeId;
+
   useEffect(() => {
-    if (!pageVisible) return undefined;
+    if (!pageVisible || !employeeId) return undefined;
 
     const fetchPendingRequestsCount = async () => {
-      if (!user?.employeeId) return;
-      try {
-        const token = localStorage.getItem('auth_token');
-        const company = selectedCompany || (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
-        
-        const params = new URLSearchParams();
-        params.append('employeeId', user.employeeId);
-        if (company) {
-          params.append('company', company);
-        }
+      const company = selectedCompany || (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
+      const dedupeKey = `attendance-requests:${employeeId}:${company || 'none'}`;
 
-        const headers = {
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        };
-        if (company) {
-          headers['x-company'] = company;
-        }
+      await dedupedFetch(dedupeKey, 5000, async () => {
+        try {
+          const token = localStorage.getItem('auth_token');
 
-        // Use Next.js API proxy route
-        const res = await fetch(
-          `/api/portals/employee-portal/attendance-requests?${params.toString()}`,
-          { headers }
-        );
-        if (res.ok) {
-          const json = await res.json();
-          if (json?.success && json?.data) {
-            // Count pending time-off requests
-            const pendingCount = (json.data.requests || [])
-              .filter(req => req.type === 'time-off' && req.status?.toLowerCase() === 'pending')
-              .length;
-            setPendingRequestsCount(pendingCount);
-            console.log('[Employee Portal Dashboard] Pending requests count:', pendingCount);
+          const params = new URLSearchParams();
+          params.append('employeeId', employeeId);
+          if (company) {
+            params.append('company', company);
           }
+
+          const headers = {
+            ...(token ? { Authorization: `Bearer ${token}` } : {})
+          };
+          if (company) {
+            headers['x-company'] = company;
+          }
+
+          const res = await fetch(
+            `/api/portals/employee-portal/attendance-requests?${params.toString()}`,
+            { headers }
+          );
+          if (res.ok) {
+            const json = await res.json();
+            if (json?.success && json?.data) {
+              const pendingCount = (json.data.requests || [])
+                .filter(req => req.type === 'time-off' && req.status?.toLowerCase() === 'pending')
+                .length;
+              setPendingRequestsCount(pendingCount);
+            }
+          }
+        } catch (err) {
+          console.error('[Employee Portal Dashboard] Failed to fetch pending requests count', err);
         }
-      } catch (err) {
-        console.error('[Employee Portal Dashboard] Failed to fetch pending requests count', err);
-      }
+      });
     };
-    
+
     fetchPendingRequestsCount();
-    
-    // Refresh every 30 seconds to get latest count
-    const interval = setInterval(fetchPendingRequestsCount, PENDING_REQUESTS_POLL_MS);
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchPendingRequestsCount();
+      }
+    }, PENDING_REQUESTS_POLL_MS);
+
     return () => clearInterval(interval);
-  }, [pageVisible, user?.employeeId, selectedCompany]);
+  }, [pageVisible, employeeId, selectedCompany]);
 
   const greeting = useMemo(() => {
     const hours = new Date().getHours();

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Menu, X, Bell, User, LogOut, Settings, Home, ChevronDown, ChevronUp, Check } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
@@ -9,6 +9,11 @@ import Button from '@/components/common/Button';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import Image from 'next/image';
+import { usePageVisible } from '@/lib/hooks/usePageVisible';
+import { dedupedFetch } from '@/lib/utils/apiFetchDedupe';
+
+const NOTIFICATION_POLL_MS = 60000;
+const NOTIFICATION_MIN_FETCH_GAP_MS = 3000;
 
 const PAYROLL_COMPANY_FILTER_COOKIE = 'hrms_payroll_company';
 const PAYROLL_COMPANY_FILTER_SESSION_KEY = 'hrms_payroll_company';
@@ -37,7 +42,17 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
   const [isNotificationMenuOpen, setIsNotificationMenuOpen] = useState(false);
   const [notificationMenuPosition, setNotificationMenuPosition] = useState({ top: 0, left: 0 });
   const bellButtonRef = useRef(null);
+  const pageVisible = usePageVisible();
   const unreadCount = notifications.filter(n => !n.isRead).length;
+  const userId = user?.id;
+  const notificationCompanyKey = useMemo(() => {
+    return (
+      selectedCompany ||
+      user?.company ||
+      currentCompany?.name ||
+      ''
+    );
+  }, [selectedCompany, user?.company, currentCompany?.name]);
   const isActive = (path, exactMatchOnly = false) => {
     if (!path || !pathname) return false;
     
@@ -85,23 +100,22 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
 
   // Get selected company from sessionStorage (only on client after mount)
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const company = sessionStorage.getItem('selectedCompany');
-      setSelectedCompany(company);
-      
-      // Also listen for storage changes (in case it's updated from another tab/window)
-      const handleStorageChange = (e) => {
-        if (e.key === 'selectedCompany') {
-          setSelectedCompany(e.newValue);
-        }
-      };
-      window.addEventListener('storage', handleStorageChange);
-      
-      return () => {
-        window.removeEventListener('storage', handleStorageChange);
-      };
-    }
-  }, [pathname]); // Re-check when pathname changes
+    if (typeof window === 'undefined') return undefined;
+
+    const company = sessionStorage.getItem('selectedCompany');
+    setSelectedCompany((prev) => (prev === company ? prev : company));
+
+    const handleStorageChange = (e) => {
+      if (e.key === 'selectedCompany') {
+        setSelectedCompany(e.newValue);
+      }
+    };
+    window.addEventListener('storage', handleStorageChange);
+
+    return () => {
+      window.removeEventListener('storage', handleStorageChange);
+    };
+  }, []);
 
   const readCookie = (name) => {
     if (typeof document === 'undefined') return null;
@@ -305,41 +319,52 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
     return null;
   };
 
-  const fetchNotifications = async () => {
-    if (!user) return;
-    try {
-      const token = localStorage.getItem('auth_token');
-      const company = resolveNotificationCompany();
+  const fetchNotifications = useCallback(async () => {
+    if (!userId) return;
 
-      const params = new URLSearchParams();
-      if (company) params.append('company', company);
+    const company = notificationCompanyKey || resolveNotificationCompany();
+    const dedupeKey = `notifications:${userId}:${company || 'none'}`;
 
-      const headers = {
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      };
-      if (company) headers['x-company'] = company;
+    await dedupedFetch(dedupeKey, NOTIFICATION_MIN_FETCH_GAP_MS, async () => {
+      try {
+        const token = localStorage.getItem('auth_token');
 
-      const res = await fetch(`/api/portals/employee-portal/notifications?${params.toString()}`, { headers });
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.success && Array.isArray(json?.data)) {
+        const params = new URLSearchParams();
+        if (company) params.append('company', company);
+
+        const headers = {
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        };
+        if (company) headers['x-company'] = company;
+
+        const res = await fetch(`/api/portals/employee-portal/notifications?${params.toString()}`, { headers });
+        const json = await res.json().catch(() => null);
+        if (res.ok && json?.success && Array.isArray(json?.data)) {
           setNotifications(json.data);
+        } else if (!res.ok) {
+          console.warn('[Navbar Notifications Fetch] Failed:', res.status, json?.error || '');
         }
+      } catch (err) {
+        console.error('[Navbar Notifications Fetch] Error:', err);
       }
-    } catch (err) {
-      console.error('[Navbar Notifications Fetch] Error:', err);
-    }
-  };
+    });
+  }, [userId, notificationCompanyKey]);
 
   useEffect(() => {
-    fetchNotifications();
-    
-    const interval = setInterval(() => {
+    if (!userId || !pageVisible) return;
+
+    const runFetch = () => {
+      if (document.visibilityState !== 'visible') return;
       fetchNotifications();
-    }, 20000); // Poll every 20 seconds
-    
+    };
+
+    runFetch();
+
+    const interval = setInterval(runFetch, NOTIFICATION_POLL_MS);
+
     return () => clearInterval(interval);
-  }, [user, selectedCompany, currentCompany]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, notificationCompanyKey, pageVisible]);
 
   const handleMarkAsRead = async (notificationId) => {
     try {
@@ -397,15 +422,34 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
     }
     
     const companyId = typeof window !== 'undefined' ? (sessionStorage.getItem('selected_company_id') || '1') : '1';
+    const onEmployeePortal = pathname?.includes('/employee-portal');
+    const onHrmsAdmin = pathname?.includes('/hrms');
 
     if (notif.type?.endsWith('_request')) {
-      if (user?.role === 'admin' || user?.role === 'superadmin' || notif.audience === 'hrms_admin') {
+      // Stay on whichever portal the user is currently using
+      if (onHrmsAdmin) {
+        router.push(`/hrms/${companyId}/leaves/manage`);
+        return;
+      }
+      if (onEmployeePortal) {
+        router.push('/employee-portal/attendance?tab=team&status=pending');
+        return;
+      }
+      // Fallback when not on either portal (e.g. select-portal page)
+      if (notif.audience === 'hrms_admin') {
+        router.push(`/hrms/${companyId}/leaves/manage`);
+      } else {
+        router.push('/employee-portal/attendance?tab=team&status=pending');
+      }
+      return;
+    }
+
+    if (notif.type?.startsWith('request_')) {
+      if (onHrmsAdmin) {
         router.push(`/hrms/${companyId}/leaves/manage`);
       } else {
         router.push('/employee-portal/requests');
       }
-    } else if (notif.type?.startsWith('request_')) {
-      router.push('/employee-portal/requests');
     }
   };
 

@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import { useCompany } from '@/lib/context/CompanyContext';
+import { useAuth } from '@/lib/context/AuthContext';
 import { useToast } from '@/components/common/Toast';
 import { Users, AlertCircle, CheckCircle2, XCircle, Calendar, Settings, Users as UsersIcon, FileText, Plus, Search, Check, X, Edit, Trash2, Download } from 'lucide-react';
 import Card from '@/components/common/Card';
@@ -18,6 +19,7 @@ const LeavesManagePage = () => {
   const params = useParams();
   const companyId = params.companyId;
   const { currentCompany } = useCompany();
+  const { user } = useAuth();
   const toast = useToast();
   
   const [statusFilter, setStatusFilter] = useState('all');
@@ -628,7 +630,7 @@ const LeavesManagePage = () => {
       const res = await fetch(`/api/hrms-portal/attendance-requests/${requestId}/approve`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ approvedBy: 'Admin' })
+        body: JSON.stringify({ approvedBy: user?.name || user?.email || 'HR' })
       });
 
       const json = await res.json();
@@ -675,7 +677,7 @@ const LeavesManagePage = () => {
         method: 'POST',
         headers,
         body: JSON.stringify({ 
-          rejectedBy: 'Admin',
+          rejectedBy: user?.name || user?.email || 'HR',
           rejectionReason 
         })
       });

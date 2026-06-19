@@ -1,7 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/context/AuthContext';
+import { dedupedFetch } from '@/lib/utils/apiFetchDedupe';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -229,6 +231,15 @@ function baseMinutesFromCheckinStatus({ status, checkInTime, totalMinutes, nowDa
 }
 
 export default function EmployeeAttendancePage() {
+  return (
+    <Suspense fallback={<div className="py-14 text-center text-sm text-slate-600">Loading attendance…</div>}>
+      <EmployeeAttendancePageContent />
+    </Suspense>
+  );
+}
+
+function EmployeeAttendancePageContent() {
+  const searchParams = useSearchParams();
   const pageVisible = usePageVisible();
   const { user } = useAuth();
   const [attendanceData, setAttendanceData] = useState(null);
@@ -284,6 +295,7 @@ export default function EmployeeAttendancePage() {
   const [loadingTeamRequests, setLoadingTeamRequests] = useState(false);
   const [decisionBusyId, setDecisionBusyId] = useState(null);
   const teamRequestsFetchedOnce = useRef(false);
+  const teamLeaveSectionRef = useRef(null);
   /** Manager team leave list: all | approved | pending | rejected */
   const [teamRequestsTab, setTeamRequestsTab] = useState('pending');
   /** Below history: team | mine */
@@ -295,12 +307,12 @@ export default function EmployeeAttendancePage() {
     const fromSession = typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null;
     const company = fromUser || fromSession;
     if (company) {
-      setSelectedCompany(company);
+      setSelectedCompany((prev) => (prev === company ? prev : company));
       if (typeof window !== 'undefined' && fromUser) {
         sessionStorage.setItem('selectedCompany', fromUser);
       }
     }
-  }, [user]);
+  }, [user?.id, user?.company]);
 
   const fetchManagerScope = async () => {
     if (!user?.id) return;
@@ -905,46 +917,72 @@ export default function EmployeeAttendancePage() {
 
   const fetchMyAttendanceRequests = async () => {
     if (!user?.employeeId) return;
-    try {
-      setMyRequestsLoading(true);
-      const token = localStorage.getItem('auth_token');
-      const company = selectedCompany || (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
 
-      const params = new URLSearchParams();
-      params.append('employeeId', user.employeeId);
-      if (company) params.append('company', company);
+    const company = selectedCompany || (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
+    const dedupeKey = `attendance-requests:${user.employeeId}:${company || 'none'}`;
 
-      const headers = {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      };
-      if (company) headers['x-company'] = company;
+    await dedupedFetch(dedupeKey, 5000, async () => {
+      try {
+        setMyRequestsLoading(true);
+        const token = localStorage.getItem('auth_token');
 
-      const res = await fetch(`/api/portals/employee-portal/attendance-requests?${params.toString()}`, { headers });
-      const json = await res.json().catch(() => null);
-      if (res.ok && json?.success && json?.data) {
-        const all = Array.isArray(json.data.requests) ? json.data.requests.slice() : [];
-        all.sort((a, b) => new Date(b.submittedAt || 0) - new Date(a.submittedAt || 0));
-        setMyRequests(all);
-      } else {
+        const params = new URLSearchParams();
+        params.append('employeeId', user.employeeId);
+        if (company) params.append('company', company);
+
+        const headers = {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        };
+        if (company) headers['x-company'] = company;
+
+        const res = await fetch(`/api/portals/employee-portal/attendance-requests?${params.toString()}`, { headers });
+        const json = await res.json().catch(() => null);
+        if (res.ok && json?.success && json?.data) {
+          const all = Array.isArray(json.data.requests) ? json.data.requests.slice() : [];
+          all.sort((a, b) => new Date(b.submittedAt || 0) - new Date(a.submittedAt || 0));
+          setMyRequests(all);
+        } else {
+          setMyRequests([]);
+        }
+      } catch {
         setMyRequests([]);
+      } finally {
+        setMyRequestsLoading(false);
       }
-    } catch {
-      setMyRequests([]);
-    } finally {
-      setMyRequestsLoading(false);
-    }
+    });
   };
 
   useEffect(() => {
-    if (requestsHistoryTab === 'mine') fetchMyAttendanceRequests();
+    if (requestsHistoryTab !== 'mine') return;
+    fetchMyAttendanceRequests();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestsHistoryTab, user?.employeeId, selectedCompany]);
 
   useEffect(() => {
+    if (searchParams.get('tab') !== 'team') return;
+    if (loadingManagerScope) return;
+    if (!managerScope?.isManager) return;
+
+    setRequestsHistoryTab('team');
+    const status = searchParams.get('status');
+    if (status && ['all', 'approved', 'pending', 'rejected'].includes(status)) {
+      setTeamRequestsTab(status);
+    } else {
+      setTeamRequestsTab('pending');
+    }
+
+    const timer = setTimeout(() => {
+      teamLeaveSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [searchParams, loadingManagerScope, managerScope?.isManager]);
+
+  useEffect(() => {
+    if (searchParams.get('tab') === 'team' && (loadingManagerScope || managerScope?.isManager)) return;
     if (!managerScope?.isManager && requestsHistoryTab === 'team') {
       setRequestsHistoryTab('mine');
     }
-  }, [managerScope?.isManager, requestsHistoryTab]);
+  }, [managerScope?.isManager, requestsHistoryTab, loadingManagerScope, searchParams]);
 
   const filteredMyRequests = useMemo(() => {
     const tab = String(myRequestsTab || 'all');
@@ -1085,7 +1123,7 @@ export default function EmployeeAttendancePage() {
             )}
           </div>
 
-          <div className="rounded-[32px] border border-slate-200 bg-white p-5 shadow-sm">
+          <div ref={teamLeaveSectionRef} className="rounded-[32px] border border-slate-200 bg-white p-5 shadow-sm">
             <Tabs value={requestsHistoryTab} onValueChange={setRequestsHistoryTab} className="w-full">
               <TabsList
                 className={[

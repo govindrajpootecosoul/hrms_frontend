@@ -17,7 +17,7 @@ export default function EmployeePortalLayout({ children }) {
       // Auto-redirect to login without showing dialog
       router.replace('/login');
     }
-  }, [user, loading, router]);
+  }, [user?.id, loading, router]);
 
   const toggleMenu = () => setIsMenuOpen((v) => !v);
 

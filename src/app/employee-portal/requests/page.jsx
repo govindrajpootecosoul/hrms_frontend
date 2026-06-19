@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { dedupedFetch } from '@/lib/utils/apiFetchDedupe';
 import { addDays, format } from 'date-fns';
 import { mockData } from '@/lib/api';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -105,6 +106,11 @@ export default function EmployeeRequestsPage() {
   const [teamRequests, setTeamRequests] = useState([]);
   const [loadingTeamRequests, setLoadingTeamRequests] = useState(false);
   const [decisionBusyId, setDecisionBusyId] = useState(null);
+  const employeeId = user?.employeeId;
+  const requestsCompanyKey =
+    (user?.company && String(user.company).trim()) ||
+    (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null) ||
+    '';
   const requests = requestsData?.recentRequests || [];
   const leaveBalances = requestsData?.leaveBalances || [];
   const totalAvailableLeave = leaveBalances
@@ -113,22 +119,19 @@ export default function EmployeeRequestsPage() {
 
   useEffect(() => {
     const fetchRequests = async () => {
-      if (!user) return;
+      if (!employeeId) return;
       try {
         setLoadingData(true);
         const token = localStorage.getItem('auth_token');
-        const company =
-          (user?.company && String(user.company).trim()) ||
-          (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
+        const company = requestsCompanyKey || null;
 
         const params = new URLSearchParams();
-        params.append('employeeId', user.employeeId || 'default');
+        params.append('employeeId', employeeId);
         if (company) params.append('company', company);
 
         const headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}) };
         if (company) headers['x-company'] = company;
 
-        // Use Next.js proxy route (ensures correct backend path and company scoping)
         const res = await fetch(`/api/portals/employee-portal/requests?${params.toString()}`, { headers });
         if (res.ok) {
           const json = await res.json();
@@ -143,78 +146,78 @@ export default function EmployeeRequestsPage() {
       }
     };
     fetchRequests();
-  }, [user]);
+  }, [employeeId, requestsCompanyKey]);
 
   // Fetch leave requests
   const fetchLeaveRequests = async () => {
-    if (!user?.employeeId) return;
-    try {
-      setLoadingLeaveRequests(true);
-      const token = localStorage.getItem('auth_token');
-      const company =
-        (user?.company && String(user.company).trim()) ||
-        (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
-      
-      const params = new URLSearchParams();
-      params.append('employeeId', user.employeeId);
-      if (company) {
-        params.append('company', company);
-      }
+    if (!employeeId) return;
 
-      const headers = {
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      };
-      if (company) {
-        headers['x-company'] = company;
-      }
+    const company = requestsCompanyKey || null;
+    const dedupeKey = `attendance-requests:${employeeId}:${company || 'none'}`;
 
-      console.log('[Employee Portal] Fetching leave requests for:', user.employeeId, 'company:', company);
+    await dedupedFetch(dedupeKey, 5000, async () => {
+      try {
+        setLoadingLeaveRequests(true);
+        const token = localStorage.getItem('auth_token');
 
-      // Use Next.js API proxy route
-      const res = await fetch(
-        `/api/portals/employee-portal/attendance-requests?${params.toString()}`,
-        { headers }
-      );
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.success && json?.data) {
-          const all = (json.data.requests || []).slice();
-          all.sort((a, b) => {
-            const dateA = new Date(a.submittedAt || 0);
-            const dateB = new Date(b.submittedAt || 0);
-            return dateB - dateA;
-          });
-
-          const timeOffRequests = all.filter((req) => req.type === 'time-off');
-          const attendanceAdj = all.filter((req) => req.type === 'regularization' || req.type === 'on-duty');
-
-          console.log('[Employee Portal] Fetched requests:', { total: all.length, timeOff: timeOffRequests.length, attendance: attendanceAdj.length });
-          setLeaveRequests(timeOffRequests);
-          setAttendanceRequests(attendanceAdj);
+        const params = new URLSearchParams();
+        params.append('employeeId', employeeId);
+        if (company) {
+          params.append('company', company);
         }
-      } else {
-        console.error('[Employee Portal] Failed to fetch leave requests:', res.status, res.statusText);
+
+        const headers = {
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        };
+        if (company) {
+          headers['x-company'] = company;
+        }
+
+        const res = await fetch(
+          `/api/portals/employee-portal/attendance-requests?${params.toString()}`,
+          { headers }
+        );
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.success && json?.data) {
+            const all = (json.data.requests || []).slice();
+            all.sort((a, b) => {
+              const dateA = new Date(a.submittedAt || 0);
+              const dateB = new Date(b.submittedAt || 0);
+              return dateB - dateA;
+            });
+
+            const timeOffRequests = all.filter((req) => req.type === 'time-off');
+            const attendanceAdj = all.filter((req) => req.type === 'regularization' || req.type === 'on-duty');
+
+            setLeaveRequests(timeOffRequests);
+            setAttendanceRequests(attendanceAdj);
+          }
+        } else {
+          console.error('[Employee Portal] Failed to fetch leave requests:', res.status, res.statusText);
+        }
+      } catch (err) {
+        console.error('[Employee Portal] Leave requests fetch failed', err);
+      } finally {
+        setLoadingLeaveRequests(false);
       }
-    } catch (err) {
-      console.error('[Employee Portal] Leave requests fetch failed', err);
-    } finally {
-      setLoadingLeaveRequests(false);
-    }
+    });
   };
 
   useEffect(() => {
-    fetchLeaveRequests();
-  }, [user]);
+    if (!employeeId) return;
 
-  useEffect(() => {
-    if (!user?.employeeId) return;
+    fetchLeaveRequests();
 
     const interval = setInterval(() => {
-      fetchLeaveRequests();
+      if (document.visibilityState === 'visible') {
+        fetchLeaveRequests();
+      }
     }, 60000);
 
     return () => clearInterval(interval);
-  }, [user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [employeeId, requestsCompanyKey]);
 
   const fetchManagerScope = async () => {
     if (!user?.id) return;

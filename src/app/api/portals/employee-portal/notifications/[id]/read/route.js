@@ -3,7 +3,7 @@ import { API_BASE_URL } from '@/lib/utils/constants';
 
 export async function POST(request, { params }) {
   try {
-    const { id } = params;
+    const { id } = await params;
     const { searchParams } = new URL(request.url);
     const company = searchParams.get('company') || request.headers.get('x-company');
 

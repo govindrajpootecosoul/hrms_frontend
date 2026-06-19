@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import { Clock, Filter, Search, CheckCircle, XCircle } from 'lucide-react';
 import { useCompany } from '@/lib/context/CompanyContext';
+import { useAuth } from '@/lib/context/AuthContext';
 import { useToast } from '@/components/common/Toast';
 import Table from '@/components/common/Table';
 import Input from '@/components/common/Input';
@@ -16,6 +17,7 @@ const AttendanceApprovalsPage = () => {
   const params = useParams();
   const companyId = params.companyId;
   const { currentCompany } = useCompany();
+  const { user } = useAuth();
   const toast = useToast();
 
   const resolveCompany = () => {
@@ -142,7 +144,7 @@ const AttendanceApprovalsPage = () => {
       const res = await fetch(`/api/hrms-portal/attendance-requests/${requestId}/approve`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ approvedBy: 'Admin' })
+        body: JSON.stringify({ approvedBy: user?.name || user?.email || 'HR' })
       });
 
       const json = await res.json();
@@ -186,7 +188,7 @@ const AttendanceApprovalsPage = () => {
         method: 'POST',
         headers,
         body: JSON.stringify({ 
-          rejectedBy: 'Admin',
+          rejectedBy: user?.name || user?.email || 'HR',
           rejectionReason 
         })
       });
