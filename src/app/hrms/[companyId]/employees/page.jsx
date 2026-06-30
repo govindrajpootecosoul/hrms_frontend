@@ -735,13 +735,27 @@ export default function EmployeesPage() {
     }
   };
 
+  const handleViewEmployeeDetails = (employee) => {
+    if (!employee) return;
+    setActionMenuOpen(null);
+    setViewDetailsDialog({ open: true, employee });
+  };
+
   const renderNameCell = (employee) => (
-    <div className="flex items-center gap-2">
-      <div className="w-8 h-8 bg-slate-100 border border-slate-200 rounded-full flex items-center justify-center text-slate-700 text-xs font-semibold">
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        handleViewEmployeeDetails(employee);
+      }}
+      className="flex items-center gap-2 text-left rounded-md -mx-1 px-1 py-0.5 hover:bg-blue-50 transition-colors group"
+      title="View employee details"
+    >
+      <div className="w-8 h-8 bg-slate-100 border border-slate-200 rounded-full flex items-center justify-center text-slate-700 text-xs font-semibold group-hover:border-blue-200 group-hover:bg-blue-50">
         {(employee?.name || 'U').charAt(0).toUpperCase()}
       </div>
-      <div className="text-sm font-medium text-slate-900">{employee?.name || '-'}</div>
-    </div>
+      <div className="text-sm font-medium text-slate-900 group-hover:text-blue-600">{employee?.name || '-'}</div>
+    </button>
   );
 
   const renderStatusCell = (employee) => (
@@ -815,8 +829,7 @@ export default function EmployeesPage() {
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setActionMenuOpen(null);
-                setViewDetailsDialog({ open: true, employee });
+                handleViewEmployeeDetails(employee);
               }}
               className="w-full text-left px-4 py-2 text-sm text-blue-600 hover:bg-blue-50 flex items-center gap-2 cursor-pointer whitespace-nowrap"
             >
@@ -1981,6 +1994,7 @@ export default function EmployeesPage() {
             return (
               <Card
                 key={employee.id}
+                onClick={() => handleViewEmployeeDetails(employee)}
                 className="group cursor-pointer border border-slate-200/70 rounded-2xl shadow-[0_4px_12px_rgba(0,0,0,0.03)] hover:-translate-y-0.5 hover:shadow-md transition-all duration-300 p-0 overflow-hidden bg-white"
               >
                 <div className="p-6">
@@ -2094,9 +2108,7 @@ export default function EmployeesPage() {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                console.log('[Grid View Details Button] Clicked for employee:', employee.id || employee._id);
-                                setActionMenuOpen(null);
-                                setViewDetailsDialog({ open: true, employee });
+                                handleViewEmployeeDetails(employee);
                               }}
                               className="w-full text-left px-4 py-2 text-sm text-blue-600 hover:bg-blue-50 flex items-center gap-2 cursor-pointer whitespace-nowrap"
                             >
@@ -2180,7 +2192,8 @@ export default function EmployeesPage() {
                 ) : (
                   filteredEmployees.map((employee, idx) => (
                   <tr 
-                    key={employee.id || employee._id} 
+                    key={employee.id || employee._id}
+                    onClick={() => handleViewEmployeeDetails(employee)}
                     className={`cursor-pointer transition-colors duration-200 hover:bg-slate-50 ${
                       idx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white'
                     }`}

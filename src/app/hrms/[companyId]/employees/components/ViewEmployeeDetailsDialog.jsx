@@ -9,7 +9,7 @@ export default function ViewEmployeeDetailsDialog({
   onClose,
   employee
 }) {
-  if (!employee) return null;
+  if (!open || !employee) return null;
 
   const formatDate = (date) => {
     if (!date) return 'Not provided';
