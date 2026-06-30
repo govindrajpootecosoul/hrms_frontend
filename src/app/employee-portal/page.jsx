@@ -16,7 +16,6 @@ import { usePageVisible } from '@/lib/hooks/usePageVisible';
 import { getCompanyFromEmail } from '@/lib/config/database.config';
 import {
   Bell,
-  CreditCard,
   Headset,
   Megaphone,
   Plane,
@@ -24,7 +23,6 @@ import {
   Users,
 } from 'lucide-react';
 import AttendanceHomeCard from './components/AttendanceHomeCard';
-import RequestEmailDialog from '@/components/employee-portal/RequestEmailDialog';
 // Removed mock data - using live data from backend
 
 const getTodayKey = () => new Date().toISOString().split('T')[0];
@@ -133,8 +131,6 @@ const EmployeePortalHome = () => {
     to: getTodayKey(),
     reason: '',
   });
-  const [emailDialogOpen, setEmailDialogOpen] = useState(false);
-  const [pendingEmailRequest, setPendingEmailRequest] = useState(null);
 
   // Company for API calls: profile first (any tenant), then email domain (legacy)
   useEffect(() => {
@@ -423,25 +419,55 @@ const EmployeePortalHome = () => {
       return;
     }
 
-    setPendingEmailRequest({
-      requestPayload: {
-        employeeId: user.employeeId,
-        type: 'time-off',
-        leaveType: leaveForm.leaveType,
-        dateRange: `${leaveForm.from} to ${leaveForm.to}`,
-        reason: leaveForm.reason.trim(),
-      },
-      requestLabel: leaveForm.leaveType === 'Work From Home' ? 'WFH' : 'leave',
-    });
-    setEmailDialogOpen(true);
+    const company =
+      selectedCompany ||
+      user?.company ||
+      (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
+
+    setLeaveSubmitting(true);
+    setLeaveMessage({ type: '', text: '' });
+
+    try {
+      const token = localStorage.getItem('auth_token');
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
+      if (company) headers['x-company'] = company;
+
+      const qs = new URLSearchParams();
+      if (company) qs.append('company', company);
+
+      const res = await fetch(
+        `/api/portals/employee-portal/attendance-request${qs.toString() ? `?${qs.toString()}` : ''}`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            employeeId: user.employeeId,
+            type: 'time-off',
+            leaveType: leaveForm.leaveType,
+            dateRange: `${leaveForm.from} to ${leaveForm.to}`,
+            reason: leaveForm.reason.trim(),
+          }),
+        }
+      );
+      const json = await res.json().catch(() => ({}));
+
+      if (res.ok && json?.success) {
+        setLeaveMessage({ type: 'success', text: 'Leave request submitted. HR has been notified by email.' });
+        setLeaveForm((prev) => ({ ...prev, reason: '' }));
+        setTimeout(() => setLeaveOpen(false), 700);
+      } else {
+        setLeaveMessage({ type: 'error', text: json?.error || 'Failed to submit leave request.' });
+      }
+    } catch {
+      setLeaveMessage({ type: 'error', text: 'Failed to submit leave request.' });
+    } finally {
+      setLeaveSubmitting(false);
+    }
   };
 
-  const handleLeaveEmailSent = () => {
-    setLeaveMessage({ type: 'success', text: 'Leave request submitted.' });
-    setLeaveForm((prev) => ({ ...prev, reason: '' }));
-    setPendingEmailRequest(null);
-    setTimeout(() => setLeaveOpen(false), 700);
-  };
 
   return (
     <div className="space-y-6">
@@ -491,10 +517,9 @@ const EmployeePortalHome = () => {
         </div>
 
         {/* Quick actions */}
-        <div className="relative mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="relative mt-6 grid gap-3 sm:grid-cols-2">
           <QuickAction icon={Plane} label="Apply Leave" onClick={() => setLeaveOpen(true)} />
           <QuickAction icon={Headset} label="Company policy" onClick={() => {}} />
-          <QuickAction icon={CreditCard} label="Payslip" onClick={() => router.push('/employee-portal/payslip')} />
         </div>
       </div>
 
@@ -861,18 +886,6 @@ const EmployeePortalHome = () => {
           </div>
         </div>
       ) : null}
-
-      <RequestEmailDialog
-        open={emailDialogOpen}
-        onOpenChange={setEmailDialogOpen}
-        requestPayload={pendingEmailRequest?.requestPayload}
-        employeeId={user?.employeeId}
-        company={selectedCompany}
-        user={user}
-        requestLabel={pendingEmailRequest?.requestLabel}
-        onSent={handleLeaveEmailSent}
-        onCancel={() => setPendingEmailRequest(null)}
-      />
     </div>
   );
 };

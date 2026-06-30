@@ -3,10 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Button from '@/components/common/Button';
 import { Play, Square } from 'lucide-react';
-import { CHECKIN_STATUS_POLL_MS } from '@/lib/utils/constants';
+import { CHECKIN_STATUS_POLL_MS, WORKDAY_TARGET_MINUTES } from '@/lib/utils/constants';
 import { usePageVisible } from '@/lib/hooks/usePageVisible';
 
-const WORKDAY_TARGET_MINUTES = 8 * 60;
 const BIOMETRIC_TIME_DRIFT_MINUTES = 6;
 const STATUS_POLL_MS = CHECKIN_STATUS_POLL_MS;
 
@@ -262,7 +261,7 @@ export default function AttendanceHomeCard({ employeeId, selectedCompany }) {
             <CircularProgress value={pct} />
             <div className="text-right">
               <p className="text-[11px] font-semibold text-slate-500">Target</p>
-              <p className="text-sm font-semibold text-slate-900">8h</p>
+              <p className="text-sm font-semibold text-slate-900">8:30</p>
               <p className="text-[11px] text-slate-500">{pct}%</p>
             </div>
           </div>

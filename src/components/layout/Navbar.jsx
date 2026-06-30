@@ -11,6 +11,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { usePageVisible } from '@/lib/hooks/usePageVisible';
 import { dedupedFetch } from '@/lib/utils/apiFetchDedupe';
+import UserProfileModal from '@/components/layout/UserProfileModal';
 
 const NOTIFICATION_POLL_MS = 60000;
 const NOTIFICATION_MIN_FETCH_GAP_MS = 3000;
@@ -22,12 +23,10 @@ const PAYROLL_COMPANY_FILTER_OPTIONS = ['all', 'Genova Enterprises LLP', 'Beacon
 const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
   const { user, logout } = useAuth();
   const { currentCompany } = useCompany();
-  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [selectedCompany, setSelectedCompany] = useState(null);
   const [openDropdown, setOpenDropdown] = useState(null);
   const [dropdownPosition, setDropdownPosition] = useState({ top: 0, left: 0 });
-  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
-  const [profileMenuPosition, setProfileMenuPosition] = useState({ top: 0, left: 0 });
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [payrollCompanyFilter, setPayrollCompanyFilter] = useState('all');
   const [isPayrollCompanyMenuOpen, setIsPayrollCompanyMenuOpen] = useState(false);
   const [payrollFilterMenuPosition, setPayrollFilterMenuPosition] = useState({ top: 0, left: 0 });
@@ -176,30 +175,6 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
     };
   }, [openDropdown]);
 
-  // Update profile menu position on scroll/resize
-  useEffect(() => {
-    if (!isProfileMenuOpen) return;
-    
-    const updatePosition = () => {
-      if (profileButtonRef.current) {
-        const rect = profileButtonRef.current.getBoundingClientRect();
-        setProfileMenuPosition({
-          top: rect.bottom + 8,
-          left: rect.right - 220 // Align dropdown to the right edge
-        });
-      }
-    };
-    
-    updatePosition();
-    window.addEventListener('scroll', updatePosition, true);
-    window.addEventListener('resize', updatePosition);
-    
-    return () => {
-      window.removeEventListener('scroll', updatePosition, true);
-      window.removeEventListener('resize', updatePosition);
-    };
-  }, [isProfileMenuOpen]);
-
   // Payroll company filter menu position
   useEffect(() => {
     if (!isPayrollCompanyMenuOpen) return;
@@ -228,7 +203,7 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
 
   // Close dropdown when clicking outside
   useEffect(() => {
-    if (!openDropdown && !isProfileMenuOpen && !isPayrollCompanyMenuOpen && !isNotificationMenuOpen) return;
+    if (!openDropdown && !isPayrollCompanyMenuOpen && !isNotificationMenuOpen) return;
     
     const handleClickOutside = (event) => {
       const target = event.target;
@@ -243,16 +218,6 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
         }
       }
       
-      // Handle profile menu
-      if (isProfileMenuOpen) {
-        const clickedProfileMenu = target.closest('[data-profile-menu]');
-        const clickedProfileButton = target.closest('[data-profile-button]');
-        
-        if (!clickedProfileMenu && !clickedProfileButton) {
-          setIsProfileMenuOpen(false);
-        }
-      }
-
       // Handle notification menu
       if (isNotificationMenuOpen) {
         const clickedNotificationMenu = target.closest('[data-notification-menu]');
@@ -281,7 +246,7 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
       clearTimeout(timeoutId);
       document.removeEventListener('mousedown', handleClickOutside, true);
     };
-  }, [openDropdown, isProfileMenuOpen, isPayrollCompanyMenuOpen, isNotificationMenuOpen, menuItems, pathname]);
+  }, [openDropdown, isPayrollCompanyMenuOpen, isNotificationMenuOpen, menuItems, pathname]);
 
   // Update notification menu position on scroll/resize
   useEffect(() => {
@@ -570,12 +535,17 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
   };
 
 
+  const openProfileModal = () => {
+    setIsProfileModalOpen(true);
+  };
+
   return (
+    <>
     <nav className="relative bg-gradient-to-r from-slate-900 via-indigo-900 to-sky-900 sticky top-0 z-40 shadow-lg overflow-hidden border-b">
-      {/* Decorative blur circles */}
-      <div className="absolute -left-10 top-1/2 h-40 w-40 -translate-y-1/2 rounded-full bg-white/10 blur-3xl" />
-      <div className="absolute right-6 top-6 h-20 w-20 rounded-full bg-sky-500/30 blur-3xl" />
-      <div className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-black/5" />
+      {/* Decorative blur circles — must not intercept clicks */}
+      <div className="pointer-events-none absolute -left-10 top-1/2 h-40 w-40 -translate-y-1/2 rounded-full bg-white/10 blur-3xl" />
+      <div className="pointer-events-none absolute right-6 top-6 h-20 w-20 rounded-full bg-sky-500/30 blur-3xl" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-black/5" />
       
       <div className="relative max-w-[1600px] mx-auto flex flex-col px-6 text-white">
         {/* Top header row */}
@@ -592,7 +562,7 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
           </div>
 
           {/* Right side - user actions */}
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="relative z-10 flex flex-wrap items-center gap-3">
             {/* Thrive-only: Payroll company filter */}
             {shouldShowPayrollCompanyFilter && (
               <div className="relative flex items-center">
@@ -712,7 +682,8 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
 
             {/* Notifications */}
             <div className="relative" data-notification-button>
-              <button 
+              <button
+                type="button"
                 ref={bellButtonRef}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -735,86 +706,7 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
                   </span>
                 )}
               </button>
-            </div>
 
-            {/* Profile Menu */}
-            <div className="relative" data-profile-button>
-              <button 
-                ref={profileButtonRef}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (profileButtonRef.current) {
-                    const rect = profileButtonRef.current.getBoundingClientRect();
-                    setProfileMenuPosition({
-                      top: rect.bottom + 8,
-                      left: rect.right - 220
-                    });
-                  }
-                  setIsProfileMenuOpen(!isProfileMenuOpen);
-                }}
-                className="h-10 px-3 rounded-full bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/30 text-white backdrop-blur-sm transition-colors flex items-center justify-center gap-2"
-                title="Profile Menu"
-              >
-                <User className="h-5 w-5 flex-shrink-0" />
-                {user && (
-                  <span className="text-sm font-medium whitespace-nowrap">
-                    {user.name || 'Admin User'}
-                  </span>
-                )}
-              </button>
-              
-              {/* Profile Dropdown Menu */}
-              {isProfileMenuOpen && typeof window !== 'undefined' && createPortal(
-                <div 
-                  data-profile-menu
-                  className="bg-white rounded-lg shadow-lg border border-blue-200 py-2 min-w-[200px]"
-                  style={{ 
-                    zIndex: 10000,
-                    position: 'fixed',
-                    top: `${profileMenuPosition.top}px`,
-                    left: `${profileMenuPosition.left}px`
-                  }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                  }}
-                  onMouseDown={(e) => {
-                    e.stopPropagation();
-                  }}
-                >
-                  {/* User Info Section */}
-                  {user && (
-                    <>
-                      <div className="px-4 py-3 border-b border-slate-200">
-                        <div className="flex flex-col">
-                          <span className="text-sm font-semibold text-slate-900">{user.name || 'Admin User'}</span>
-                          <span className="text-xs text-slate-500 mt-0.5">{user.email || 'admin@vectorlytics.com'}</span>
-                          <span className="text-xs text-slate-500 mt-1">
-                            Role: {user.role ? user.role.charAt(0).toUpperCase() + user.role.slice(1) : 'Admin'}
-                          </span>
-                        </div>
-                      </div>
-                    </>
-                  )}
-                  
-                  {/* Menu Items */}
-                  <div className="py-1">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setIsProfileMenuOpen(false);
-                        logout();
-                      }}
-                      className="w-full text-left px-4 py-2.5 text-sm transition-colors flex items-center gap-3 text-slate-600 hover:bg-slate-50"
-                    >
-                      <LogOut className="h-4 w-4 text-slate-400" />
-                      <span>Logout</span>
-                    </button>
-                  </div>
-                </div>,
-                document.body
-              )}
-              
-              {/* Notifications Dropdown Menu */}
               {isNotificationMenuOpen && typeof window !== 'undefined' && createPortal(
                 <div 
                   data-notification-menu
@@ -836,6 +728,7 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
                     <span className="text-sm font-semibold text-slate-900">Notifications</span>
                     {unreadCount > 0 && (
                       <button 
+                        type="button"
                         onClick={handleMarkAllAsRead}
                         className="text-xs font-medium text-indigo-600 hover:text-indigo-800 transition-colors"
                       >
@@ -853,6 +746,7 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
                       notifications.map((notif) => (
                         <button
                           key={notif.id}
+                          type="button"
                           onClick={() => handleNotificationClick(notif)}
                           className={`w-full text-left px-3 py-2.5 hover:bg-slate-50 transition-colors flex items-start gap-2.5 ${
                             !notif.isRead ? 'bg-indigo-50/40' : ''
@@ -883,6 +777,30 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
                 </div>,
                 document.body
               )}
+            </div>
+
+            {/* Profile */}
+            <div className="relative z-20" data-profile-button>
+              <button
+                type="button"
+                ref={profileButtonRef}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openProfileModal();
+                }}
+                className="relative z-20 h-10 cursor-pointer px-3 rounded-full bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/30 text-white backdrop-blur-sm transition-colors flex items-center justify-center gap-2"
+                title="My profile"
+                aria-haspopup="dialog"
+                aria-expanded={isProfileModalOpen}
+              >
+                <User className="h-5 w-5 flex-shrink-0" />
+                {user && (
+                  <span className="text-sm font-medium whitespace-nowrap">
+                    {user.name || 'Admin User'}
+                  </span>
+                )}
+              </button>
             </div>
           </div>
         </div>
@@ -1023,6 +941,12 @@ const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
         )}
       </div>
     </nav>
+    <UserProfileModal
+      open={isProfileModalOpen}
+      onClose={() => setIsProfileModalOpen(false)}
+      onLogout={logout}
+    />
+    </>
   );
 };
 

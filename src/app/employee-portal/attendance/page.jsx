@@ -11,11 +11,12 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AlarmClock, BarChart3, CalendarDays, Clock4, Percent, Send, Timer } from 'lucide-react';
-import { eachDayOfInterval, endOfMonth, format, getDaysInMonth, isWeekend, startOfMonth, subMonths } from 'date-fns';
+import { eachDayOfInterval, endOfMonth, format, getDaysInMonth, isWeekend, parse, startOfMonth, subMonths } from 'date-fns';
 import { API_BASE_URL, CHECKIN_STATUS_POLL_MS } from '@/lib/utils/constants';
 import { usePageVisible } from '@/lib/hooks/usePageVisible';
-import RequestEmailDialog from '@/components/employee-portal/RequestEmailDialog';
 import RequestThread from '@/components/employee-portal/RequestThread';
+import LeaveDateRangePicker from '@/components/employee-portal/LeaveDateRangePicker';
+import SingleDatePicker from '@/components/employee-portal/SingleDatePicker';
 
 const legendMeta = [
   { key: 'present', label: 'Present', dot: 'bg-emerald-500' },
@@ -189,15 +190,30 @@ const minutesToClock12 = (mins) => {
 
 const BIOMETRIC_TIME_DRIFT_MINUTES = 6;
 
+const isMachinePunchSource = (source) => {
+  const s = String(source || 'manual').toLowerCase();
+  return s === 'machine' || s === 'mixed';
+};
+
+const punchDisplaySource = (day, field) => {
+  const s = String(day?.source || 'manual').toLowerCase();
+  if (s === 'machine') return 'machine';
+  if (s === 'mixed') return field === 'out' ? 'machine' : 'manual';
+  return 'manual';
+};
+
 const formatPunchTime = (iso, source = 'manual') => {
   const raw = iso == null ? '' : String(iso).trim();
+  const drift = isMachinePunchSource(source) ? BIOMETRIC_TIME_DRIFT_MINUTES : 0;
   if (/^\d{1,2}:\d{2}$/.test(raw)) {
     const mins = parseClockToMinutes(raw);
-    if (mins != null) return minutesToClock12(mins);
+    if (mins != null) {
+      const adjusted = drift ? mins + drift : mins;
+      return minutesToClock12(adjusted);
+    }
   }
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return '—';
-  const drift = String(source || 'manual') === 'manual' ? 0 : BIOMETRIC_TIME_DRIFT_MINUTES;
   const shifted = drift ? new Date(date.getTime() + drift * 60000) : date;
   return shifted.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
@@ -276,11 +292,10 @@ function EmployeeAttendancePageContent() {
     details: ''
   });
   const [timeOffForm, setTimeOffForm] = useState({
-    from: '',
-    to: '',
     reason: '',
     leaveType: ''
   });
+  const [leaveDateRange, setLeaveDateRange] = useState({ from: undefined, to: undefined });
   const [submitting, setSubmitting] = useState(false);
   const [submitMessage, setSubmitMessage] = useState({ type: '', text: '' });
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
@@ -290,9 +305,11 @@ function EmployeeAttendancePageContent() {
     checkInTime: null,
     checkOutTime: null,
     lastSessionCheckInTime: null,
+    machinePunchOutTime: null,
     totalMinutes: 0,
     source: 'manual', // manual | machine
   });
+  const [checkStateReady, setCheckStateReady] = useState(false);
   const [myRequestsLoading, setMyRequestsLoading] = useState(false);
   const [myRequests, setMyRequests] = useState([]);
   const [myRequestsTab, setMyRequestsTab] = useState('all'); // all | regularization | on-duty | time-off
@@ -301,8 +318,6 @@ function EmployeeAttendancePageContent() {
   const [teamRequests, setTeamRequests] = useState([]);
   const [loadingTeamRequests, setLoadingTeamRequests] = useState(false);
   const [decisionBusyId, setDecisionBusyId] = useState(null);
-  const [emailDialogOpen, setEmailDialogOpen] = useState(false);
-  const [pendingEmailRequest, setPendingEmailRequest] = useState(null);
   const teamRequestsFetchedOnce = useRef(false);
   const teamLeaveSectionRef = useRef(null);
   /** Manager team leave list: all | approved | pending | rejected */
@@ -556,9 +571,11 @@ function EmployeeAttendancePageContent() {
           checkInTime: status === 'checked-in' ? checkInTime : null,
           checkOutTime: status === 'checked-out' ? checkOutTime : null,
           lastSessionCheckInTime: lastSessionCheckInTime || null,
+          machinePunchOutTime: json.data.machinePunchOutTime || null,
           totalMinutes: displayTotal,
           source,
         });
+        setCheckStateReady(true);
       }
     } catch {
       // ignore
@@ -573,16 +590,30 @@ function EmployeeAttendancePageContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageVisible, user?.employeeId, selectedCompany, serverOffsetMs]);
 
+  const workedMinutes = useMemo(() => {
+    if (checkState.status === 'checked-out') {
+      return Math.max(0, Number(checkState.totalMinutes || 0));
+    }
+    if (checkState.status !== 'checked-in' || !checkState.checkInTime) {
+      return Math.max(0, Number(checkState.totalMinutes || 0));
+    }
+    const checkInDate = new Date(checkState.checkInTime);
+    const drift = String(checkState.source || 'manual') === 'manual' ? 0 : BIOMETRIC_TIME_DRIFT_MINUTES;
+    const effectiveCheckIn = drift ? new Date(checkInDate.getTime() + drift * 60000) : checkInDate;
+    const nowDate = new Date(now);
+    if (!Number.isFinite(effectiveCheckIn.getTime()) || !Number.isFinite(nowDate.getTime())) {
+      return Math.max(0, Number(checkState.totalMinutes || 0));
+    }
+    const elapsed = (nowDate.getTime() - effectiveCheckIn.getTime()) / 60000;
+    const base = Number(checkState.totalMinutes || 0);
+    return Math.max(0, base + Math.max(0, elapsed));
+  }, [checkState, now]);
+
   const normalizeRequestId = (value) => {
     if (!value) return '';
     if (typeof value === 'string') return value;
     if (value?.$oid) return String(value.$oid);
     return String(value);
-  };
-
-  const openEmailDialogBeforeSubmit = ({ requestPayload, requestLabel }) => {
-    setPendingEmailRequest({ requestPayload, requestLabel });
-    setEmailDialogOpen(true);
   };
 
   const resetRequestForm = (type) => {
@@ -592,7 +623,8 @@ function EmployeeAttendancePageContent() {
     } else if (type === 'on-duty') {
       setOnDutyForm({ date: '', location: '', details: '' });
     } else if (type === 'time-off') {
-      setTimeOffForm({ from: '', to: '', reason: '', leaveType: '' });
+      setTimeOffForm({ reason: '', leaveType: '' });
+      setLeaveDateRange({ from: undefined, to: undefined });
     }
   };
 
@@ -634,12 +666,12 @@ function EmployeeAttendancePageContent() {
         location: onDutyForm.location,
         details: onDutyForm.details,
       };
-    } else if (type === 'time-off') {
-      if (!timeOffForm.from || !timeOffForm.to || !timeOffForm.reason || !timeOffForm.leaveType) {
-        setSubmitMessage({ type: 'error', text: 'Please fill in all required fields including leave type' });
+    } else     if (type === 'time-off') {
+      if (!leaveDateRange.from || !leaveDateRange.to || !timeOffForm.reason || !timeOffForm.leaveType) {
+        setSubmitMessage({ type: 'error', text: 'Please fill in all required fields including leave type and dates' });
         return;
       }
-      const dateRange = `${timeOffForm.from} to ${timeOffForm.to}`;
+      const dateRange = `${format(leaveDateRange.from, 'yyyy-MM-dd')} to ${format(leaveDateRange.to, 'yyyy-MM-dd')}`;
       requestData = {
         ...requestData,
         dateRange,
@@ -648,18 +680,6 @@ function EmployeeAttendancePageContent() {
       };
     }
 
-    if (type === 'regularization' || type === 'time-off') {
-      const label =
-        type === 'regularization'
-          ? 'regularization'
-          : timeOffForm.leaveType === 'Work From Home'
-            ? 'WFH'
-            : 'leave';
-      openEmailDialogBeforeSubmit({ requestPayload: requestData, requestLabel: label });
-      return;
-    }
-
-    // On-duty: submit directly (no email step)
     setSubmitting(true);
     try {
       const token = localStorage.getItem('auth_token');
@@ -669,18 +689,28 @@ function EmployeeAttendancePageContent() {
       };
       if (company) headers['x-company'] = company;
 
-      const res = await fetch('/api/portals/employee-portal/attendance-request', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(requestData),
-      });
+      const qs = new URLSearchParams();
+      if (company) qs.append('company', company);
 
-      const json = await res.json();
+      const res = await fetch(
+        `/api/portals/employee-portal/attendance-request${qs.toString() ? `?${qs.toString()}` : ''}`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(requestData),
+        }
+      );
+
+      const json = await res.json().catch(() => ({}));
 
       if (res.ok && json.success) {
-        setSubmitMessage({ type: 'success', text: 'Request submitted successfully!' });
+        setSubmitMessage({
+          type: 'success',
+          text: 'Request submitted successfully! HR has been notified by email.',
+        });
         resetRequestForm(type);
-        setTimeout(() => setSubmitMessage({ type: '', text: '' }), 3000);
+        fetchMyAttendanceRequests();
+        setTimeout(() => setSubmitMessage({ type: '', text: '' }), 4000);
       } else {
         setSubmitMessage({ type: 'error', text: json.error || 'Failed to submit request' });
       }
@@ -692,32 +722,66 @@ function EmployeeAttendancePageContent() {
     }
   };
 
-  const handleEmailDialogSent = () => {
-    const requestLabel = pendingEmailRequest?.requestLabel;
-    const type =
-      requestLabel === 'regularization'
-        ? 'regularization'
-        : requestLabel === 'WFH' || requestLabel === 'leave'
-          ? 'time-off'
-          : null;
-    if (type) resetRequestForm(type);
-    setPendingEmailRequest(null);
-    setSubmitMessage({ type: 'success', text: 'Request submitted successfully!' });
-    fetchMyAttendanceRequests();
-    setTimeout(() => setSubmitMessage({ type: '', text: '' }), 3000);
-  };
-
-  // Get attendance data based on timeframe
+  // Get attendance data based on timeframe; overlay today with live check-in status (same as Home card).
   const attendance = useMemo(() => {
     if (!attendanceData) return [];
+    let rows;
     if (timeframe === '7d') {
-      return attendanceData.attendanceLast7Days || [];
+      rows = attendanceData.attendanceLast7Days || [];
     } else if (timeframe === 'month') {
-      return attendanceData.attendanceThisMonth || [];
+      rows = attendanceData.attendanceThisMonth || [];
     } else {
-      return attendanceData.attendancePreviousMonth || [];
+      rows = attendanceData.attendancePreviousMonth || [];
     }
-  }, [attendanceData, timeframe]);
+
+    const todayKey = format(new Date(), 'yyyy-MM-dd');
+    if (!rows.length) return rows;
+
+    return rows.map((day) => {
+      if (day.date !== todayKey) return day;
+
+      if (!checkStateReady) {
+        return {
+          ...day,
+          punchOut: null,
+          checkOutTime: null,
+        };
+      }
+
+      if (checkState.status === 'checked-in') {
+        const liveCheckIn = checkState.checkInTime || day.punchIn || day.checkInTime;
+        const liveHours = parseFloat((workedMinutes / 60).toFixed(2));
+        return {
+          ...day,
+          punchIn: liveCheckIn,
+          checkInTime: liveCheckIn,
+          punchOut: null,
+          checkOutTime: null,
+          hours: liveHours > 0 ? liveHours : day.hours,
+          status: String(day.status).toLowerCase() === 'weekend' ? day.status : 'Present',
+          source: checkState.source || day.source,
+        };
+      }
+
+      if (checkState.status !== 'checked-out') return day;
+
+      const liveCheckIn =
+        checkState.lastSessionCheckInTime || checkState.checkInTime || day.punchIn || day.checkInTime;
+      const liveCheckOut = checkState.checkOutTime || null;
+      const liveHours = parseFloat((Number(checkState.totalMinutes || 0) / 60).toFixed(2));
+
+      return {
+        ...day,
+        punchIn: liveCheckIn,
+        checkInTime: liveCheckIn,
+        punchOut: liveCheckOut,
+        checkOutTime: liveCheckOut,
+        hours: liveHours > 0 ? liveHours : day.hours,
+        status: String(day.status).toLowerCase() === 'weekend' ? day.status : 'Present',
+        source: checkState.source || day.source,
+      };
+    });
+  }, [attendanceData, timeframe, checkState, checkStateReady, workedMinutes]);
 
   const totalHours = useMemo(() => {
     if (!attendanceData) return 0;
@@ -870,10 +934,12 @@ function EmployeeAttendancePageContent() {
                   <StatusPill status={day.status} />
                 </td>
                 <td className="px-5 py-4 text-slate-600">
-                  {formatPunchTime(day.punchIn || day.checkInTime, day.source === 'machine' ? 'machine' : 'manual')}
+                  {formatPunchTime(day.punchIn || day.checkInTime, punchDisplaySource(day, 'in'))}
                 </td>
                 <td className="px-5 py-4 text-slate-600">
-                  {formatPunchTime(day.punchOut || day.checkOutTime, day.source === 'machine' ? 'machine' : 'manual')}
+                  {(day.punchOut || day.checkOutTime)
+                    ? formatPunchTime(day.punchOut || day.checkOutTime, punchDisplaySource(day, 'out'))
+                    : '—'}
                 </td>
                 <td className="px-5 py-4 text-right font-semibold text-slate-900">{day.hours ? `${Number(day.hours).toFixed(1)}h` : '—'}</td>
               </tr>
@@ -890,18 +956,6 @@ function EmployeeAttendancePageContent() {
       </div>
     </div>
   );
-
-  const workedMinutes = useMemo(() => {
-    if (checkState.status === 'checked-out') {
-      return Math.max(0, Number(checkState.totalMinutes || 0));
-    }
-    const base = Number(checkState.totalMinutes || 0);
-    if (checkState.status !== 'checked-in' || !checkState.checkInTime) return Math.max(0, base);
-    const t0 = new Date(checkState.checkInTime).getTime();
-    if (!Number.isFinite(t0)) return Math.max(0, base);
-    const elapsed = (now.getTime() - t0) / 60000;
-    return Math.max(0, base + elapsed);
-  }, [checkState, now]);
 
   const attendancePercent = useMemo(() => {
     if (!attendance || attendance.length === 0) return 0;
@@ -1358,7 +1412,7 @@ function EmployeeAttendancePageContent() {
               <TabsContent value="mine" className="mt-5 space-y-4 outline-none">
                 <div className="flex flex-col gap-2 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
                   <p className="text-sm text-slate-600">
-                    All history: regularization, on-duty, and leave.
+                    All history: regularization, WFH, and leave.
                   </p>
                   <Button
                     type="button"
@@ -1376,7 +1430,7 @@ function EmployeeAttendancePageContent() {
                   {[
                     { id: 'all', label: 'All' },
                     { id: 'regularization', label: 'Regularization' },
-                    { id: 'on-duty', label: 'On-duty' },
+                    { id: 'on-duty', label: 'WFH' },
                     { id: 'time-off', label: 'Leave' },
                   ].map((t) => (
                     <button
@@ -1417,7 +1471,7 @@ function EmployeeAttendancePageContent() {
                           req.type === 'regularization'
                             ? 'Regularization'
                             : req.type === 'on-duty'
-                              ? 'On-duty'
+                              ? 'Work From Home'
                               : req.type === 'time-off'
                                 ? 'Leave'
                                 : req.type || 'Request';
@@ -1515,15 +1569,22 @@ function EmployeeAttendancePageContent() {
                   {checkState.status === 'checked-in' && checkState.checkInTime ? (
                     <>Checked in at {formatPunchTime(checkState.checkInTime, checkState.source)}</>
                   ) : checkState.status === 'checked-out' &&
-                    (checkState.checkOutTime || checkState.lastSessionCheckInTime) ? (
+                    (checkState.checkOutTime || checkState.machinePunchOutTime || checkState.lastSessionCheckInTime) ? (
                     <>
-                      {checkState.lastSessionCheckInTime ? (
-                        <>Checked in at {formatPunchTime(checkState.lastSessionCheckInTime, checkState.source)} · </>
+                      {(checkState.lastSessionCheckInTime || checkState.checkInTime) ? (
+                        <>
+                          Checked in at{' '}
+                          {formatPunchTime(
+                            checkState.lastSessionCheckInTime || checkState.checkInTime,
+                            checkState.source
+                          )}{' '}
+                          ·{' '}
+                        </>
                       ) : null}
                       Checked out at{' '}
                       {formatPunchTime(
-                        checkState.checkOutTime,
-                        checkState.source === 'machine' ? 'machine' : checkState.source
+                        checkState.checkOutTime || checkState.machinePunchOutTime,
+                        checkState.machinePunchOutTime ? 'machine' : checkState.source
                       )}
                     </>
                   ) : (
@@ -1575,7 +1636,7 @@ function EmployeeAttendancePageContent() {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-slate-900">Attendance requests</p>
-                <p className="text-sm text-slate-500">Regularization, on-duty, leave.</p>
+                <p className="text-sm text-slate-500">Regularization, WFH, leave.</p>
               </div>
               <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-slate-700">
                 <BarChart3 className="h-5 w-5" />
@@ -1595,7 +1656,7 @@ function EmployeeAttendancePageContent() {
                     value="on-duty"
                     className="rounded-xl bg-white text-slate-700 hover:bg-white/90 data-[state=active]:bg-slate-900 data-[state=active]:text-white data-[state=active]:shadow-sm"
                   >
-                    On duty
+                    WFH
                   </TabsTrigger>
                   <TabsTrigger
                     value="time-off"
@@ -1662,17 +1723,24 @@ function EmployeeAttendancePageContent() {
                 </TabsContent>
 
                 <TabsContent value="on-duty" className="space-y-3">
-                  <FloatingField id="on-duty-date" label="Duty date">
-                    <Input
+                  <FloatingField id="on-duty-date" label="WFH date">
+                    <SingleDatePicker
                       id="on-duty-date"
-                      type="date"
-                      value={onDutyForm.date}
-                      onChange={(e) => setOnDutyForm({ ...onDutyForm, date: e.target.value })}
-                      className="h-12 rounded-2xl border-slate-300 bg-white pt-5 text-slate-900 placeholder:text-transparent focus-visible:ring-0"
-                      placeholder=" "
+                      value={
+                        onDutyForm.date
+                          ? parse(onDutyForm.date, 'yyyy-MM-dd', new Date())
+                          : undefined
+                      }
+                      onChange={(date) =>
+                        setOnDutyForm({
+                          ...onDutyForm,
+                          date: date ? format(date, 'yyyy-MM-dd') : '',
+                        })
+                      }
+                      disabled={submitting}
                     />
                   </FloatingField>
-                  <FloatingField id="on-duty-location" label="Location / client">
+                  <FloatingField id="on-duty-location" label="Location (e.g. Home)">
                     <Input
                       id="on-duty-location"
                       type="text"
@@ -1722,32 +1790,15 @@ function EmployeeAttendancePageContent() {
                     </label>
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <FloatingField id="timeoff-from" label="From">
-                      <Input
-                        id="timeoff-from"
-                        type="date"
-                        value={timeOffForm.from}
-                        onChange={(e) => {
-                          const from = e.target.value;
-                          setTimeOffForm((p) => ({ ...p, from, to: p.to && p.to < from ? from : p.to }));
-                        }}
-                        className="h-12 rounded-2xl border-slate-300 bg-white pt-5 text-slate-900 placeholder:text-transparent focus-visible:ring-0"
-                        placeholder=" "
-                      />
-                    </FloatingField>
-                    <FloatingField id="timeoff-to" label="To">
-                      <Input
-                        id="timeoff-to"
-                        type="date"
-                        value={timeOffForm.to}
-                        min={timeOffForm.from || undefined}
-                        onChange={(e) => setTimeOffForm((p) => ({ ...p, to: e.target.value }))}
-                        className="h-12 rounded-2xl border-slate-300 bg-white pt-5 text-slate-900 placeholder:text-transparent focus-visible:ring-0"
-                        placeholder=" "
-                      />
-                    </FloatingField>
-                  </div>
+                  <FloatingField id="leave-date-range" label="Date range">
+                    <LeaveDateRangePicker
+                      id="leave-date-range"
+                      value={leaveDateRange}
+                      onChange={setLeaveDateRange}
+                      disabled={submitting}
+                    />
+                  </FloatingField>
+
                   <FloatingField id="reason" label="Reason">
                     <Textarea
                       id="reason"
@@ -1800,17 +1851,6 @@ function EmployeeAttendancePageContent() {
         </div>
       </div>
 
-      <RequestEmailDialog
-        open={emailDialogOpen}
-        onOpenChange={setEmailDialogOpen}
-        requestPayload={pendingEmailRequest?.requestPayload}
-        employeeId={user?.employeeId}
-        company={selectedCompany}
-        user={user}
-        requestLabel={pendingEmailRequest?.requestLabel}
-        onSent={handleEmailDialogSent}
-        onCancel={() => setPendingEmailRequest(null)}
-      />
     </div>
   );
 }

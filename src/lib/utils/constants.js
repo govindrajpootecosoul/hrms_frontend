@@ -47,6 +47,9 @@ export const FILE_LIMITS = {
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
 
+/** Employee portal daily work target (8 hours 30 minutes). */
+export const WORKDAY_TARGET_MINUTES = 8.5 * 60;
+
 /** Shared polling intervals (ms) — reduces server load while keeping live updates. */
 export const CHECKIN_STATUS_POLL_MS = 30000;
 export const DEPARTMENT_TEAM_POLL_MS = 90000;

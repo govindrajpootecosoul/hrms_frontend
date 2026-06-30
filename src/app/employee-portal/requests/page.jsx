@@ -18,7 +18,6 @@ import { Calendar as CalendarIcon, ClipboardSignature, Headphones, Receipt, Refr
 import { API_BASE_URL } from '@/lib/utils/constants';
 import { useAuth } from '@/lib/context/AuthContext';
 import { useToast } from '@/components/common/Toast';
-import RequestEmailDialog from '@/components/employee-portal/RequestEmailDialog';
 import RequestThread from '@/components/employee-portal/RequestThread';
 
 const expenseTemplates = [
@@ -108,8 +107,6 @@ export default function EmployeeRequestsPage() {
   const [teamRequests, setTeamRequests] = useState([]);
   const [loadingTeamRequests, setLoadingTeamRequests] = useState(false);
   const [decisionBusyId, setDecisionBusyId] = useState(null);
-  const [emailDialogOpen, setEmailDialogOpen] = useState(false);
-  const [pendingEmailRequest, setPendingEmailRequest] = useState(null);
   const employeeId = user?.employeeId;
   const requestsCompanyKey =
     (user?.company && String(user.company).trim()) ||
@@ -358,13 +355,7 @@ export default function EmployeeRequestsPage() {
     return String(value);
   };
 
-  const openEmailDialogBeforeSubmit = ({ requestPayload, requestLabel }) => {
-    setPendingEmailRequest({ requestPayload, requestLabel });
-    setEmailDialogOpen(true);
-  };
-
   const handleLeaveSubmit = async () => {
-    // Validation
     if (!leaveType) {
       toast.error('Please select a leave type');
       return;
@@ -392,19 +383,42 @@ export default function EmployeeRequestsPage() {
       reason: reason.trim(),
     };
 
-    openEmailDialogBeforeSubmit({
-      requestPayload: requestData,
-      requestLabel: leaveType === 'Work From Home' ? 'WFH' : 'leave',
-    });
-  };
+    setSubmitting(true);
+    try {
+      const token = localStorage.getItem('auth_token');
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
+      if (company) headers['x-company'] = company;
 
-  const handleEmailDialogSent = () => {
-    setLeaveType(undefined);
-    setDateRange({ from: new Date(), to: addDays(new Date(), 1) });
-    setReason('');
-    setPendingEmailRequest(null);
-    toast.success('Leave request submitted successfully!');
-    fetchLeaveRequests();
+      const qs = new URLSearchParams();
+      if (company) qs.append('company', company);
+
+      const res = await fetch(
+        `/api/portals/employee-portal/attendance-request${qs.toString() ? `?${qs.toString()}` : ''}`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(requestData),
+        }
+      );
+      const json = await res.json().catch(() => ({}));
+
+      if (res.ok && json?.success) {
+        setLeaveType(undefined);
+        setDateRange({ from: new Date(), to: addDays(new Date(), 1) });
+        setReason('');
+        toast.success('Leave request submitted! HR has been notified by email.');
+        fetchLeaveRequests();
+      } else {
+        toast.error(json?.error || 'Failed to submit request');
+      }
+    } catch {
+      toast.error('Failed to submit request');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -641,13 +655,13 @@ export default function EmployeeRequestsPage() {
           </Card>
           </div>
 
-          {/* Attendance Requests List (Regularization / On-duty) */}
+          {/* Attendance Requests List (Regularization / WFH) */}
           <Card className="border border-slate-200 bg-white shadow-lg mt-6">
             <CardHeader className="flex flex-row items-start justify-between gap-4">
               <div className="flex-1 min-w-0">
                 <CardTitle className="text-slate-900 text-xl font-bold">My Attendance Requests</CardTitle>
                 <CardDescription className="text-sm text-slate-600">
-                  Track regularization and on-duty requests
+                  Track regularization and WFH requests
                 </CardDescription>
               </div>
               <Button
@@ -680,7 +694,7 @@ export default function EmployeeRequestsPage() {
                       req.type === 'regularization'
                         ? 'Attendance regularization'
                         : req.type === 'on-duty'
-                          ? 'On duty'
+                          ? 'Work From Home'
                           : req.type || 'Attendance request';
 
                     return (
@@ -944,18 +958,6 @@ export default function EmployeeRequestsPage() {
           </Card>
         </TabsContent>
       </Tabs>
-
-      <RequestEmailDialog
-        open={emailDialogOpen}
-        onOpenChange={setEmailDialogOpen}
-        requestPayload={pendingEmailRequest?.requestPayload}
-        employeeId={employeeId}
-        company={requestsCompanyKey}
-        user={user}
-        requestLabel={pendingEmailRequest?.requestLabel}
-        onSent={handleEmailDialogSent}
-        onCancel={() => setPendingEmailRequest(null)}
-      />
     </div>
   );
 }

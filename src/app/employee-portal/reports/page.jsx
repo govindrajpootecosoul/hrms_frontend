@@ -4,25 +4,45 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { ClipboardList, Clock, CreditCard } from 'lucide-react';
-import { API_BASE_URL } from '@/lib/utils/constants';
+import { ClipboardList, Clock } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
 
 const fallbackReportOptions = [
   { id: 'attendance', title: 'Attendance history', description: 'Daily presence, late marks, WFH logs.', icon: Clock, formats: ['CSV', 'PDF'] },
-  { id: 'expenses', title: 'Expense submissions', description: 'All non-advance and advance-based claims.', icon: CreditCard, formats: ['CSV', 'XLSX'] },
   { id: 'requests', title: 'Leave & request log', description: 'Leaves, WFH, and support tickets filed.', icon: ClipboardList, formats: ['CSV'] },
 ];
+
+function parseFilename(contentDisposition, fallback) {
+  const m = String(contentDisposition || '').match(/filename="([^"]+)"/i);
+  return m?.[1] || fallback;
+}
 
 export default function EmployeeReportsPage() {
   const { user } = useAuth();
   const [reportsData, setReportsData] = useState(null);
+  const [selectedCompany, setSelectedCompany] = useState(null);
+  const [downloadingKey, setDownloadingKey] = useState(null);
+  const [downloadError, setDownloadError] = useState('');
+
+  useEffect(() => {
+    if (!user) return;
+    const fromUser = user.company && String(user.company).trim();
+    const fromSession = typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null;
+    const company = fromUser || fromSession;
+    if (company) setSelectedCompany(company);
+  }, [user?.id, user?.company]);
 
   useEffect(() => {
     const fetchReports = async () => {
       try {
         const token = localStorage.getItem('auth_token');
-        const res = await fetch(`${API_BASE_URL}/employee-portal/reports`, {
+        const company =
+          selectedCompany || (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
+        const params = new URLSearchParams();
+        if (user?.employeeId) params.append('employeeId', user.employeeId);
+        if (company) params.append('company', company);
+
+        const res = await fetch(`/api/portals/employee-portal/reports?${params.toString()}`, {
           headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         });
         if (res.ok) {
@@ -35,10 +55,70 @@ export default function EmployeeReportsPage() {
         console.error('Reports fetch failed', err);
       }
     };
-    fetchReports();
-  }, [user]);
+    if (user?.employeeId) fetchReports();
+  }, [user, selectedCompany]);
 
-  const reportOptions = reportsData || fallbackReportOptions;
+  const reportOptions = (reportsData || fallbackReportOptions).filter((report) => report.id !== 'expenses');
+
+  const handleDownload = async (reportId, format) => {
+    if (!user?.employeeId) {
+      setDownloadError('Employee ID is missing. Please sign in again.');
+      return;
+    }
+
+    const key = `${reportId}:${format}`;
+    setDownloadingKey(key);
+    setDownloadError('');
+
+    try {
+      const token = localStorage.getItem('auth_token');
+      const company =
+        selectedCompany ||
+        user.company ||
+        (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
+
+      const params = new URLSearchParams();
+      params.append('employeeId', user.employeeId);
+      params.append('format', format.toLowerCase());
+      if (user.empCode) params.append('empCode', user.empCode);
+      if (company) params.append('company', company);
+
+      const res = await fetch(`/api/portals/employee-portal/reports/${reportId}/export?${params.toString()}`, {
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+
+      if (!res.ok) {
+        let message = `Download failed (${res.status})`;
+        try {
+          const json = await res.json();
+          if (json?.error) message = json.error;
+        } catch {
+          const txt = await res.text();
+          if (txt) message = txt;
+        }
+        throw new Error(message);
+      }
+
+      const blob = await res.blob();
+      const ext = format.toLowerCase() === 'pdf' ? 'pdf' : 'csv';
+      const fallbackName = `${reportId}_${user.employeeId}_${new Date().toISOString().slice(0, 10)}.${ext}`;
+      const filename = parseFilename(res.headers.get('content-disposition'), fallbackName);
+
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Report download failed', err);
+      setDownloadError(err?.message || 'Failed to download report');
+    } finally {
+      setDownloadingKey(null);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -51,7 +131,7 @@ export default function EmployeeReportsPage() {
         </CardHeader>
         <CardContent className="grid gap-4 md:grid-cols-3">
           {reportOptions.map((report) => {
-            const Icon = report.icon;
+            const Icon = report.icon || Clock;
             return (
               <div key={report.id} className="rounded-xl border border-violet-200/70 bg-white/95 p-4 shadow-sm space-y-3">
                 <div className="flex items-center justify-between">
@@ -65,17 +145,31 @@ export default function EmployeeReportsPage() {
                   <p className="text-xs text-muted-foreground">{report.description}</p>
                 </div>
                 <div className="flex gap-2">
-                  {report.formats.map((format) => (
-                    <Button key={format} variant="outline" className="flex-1 text-xs">
-                      Download {format}
-                    </Button>
-                  ))}
+                  {report.formats.map((format) => {
+                    const key = `${report.id}:${format}`;
+                    const busy = downloadingKey === key;
+                    return (
+                      <Button
+                        key={format}
+                        variant="outline"
+                        className="flex-1 text-xs"
+                        disabled={Boolean(downloadingKey)}
+                        onClick={() => handleDownload(report.id, format)}
+                      >
+                        {busy ? 'Downloading…' : `Download ${format}`}
+                      </Button>
+                    );
+                  })}
                 </div>
               </div>
             );
           })}
         </CardContent>
       </Card>
+
+      {downloadError ? (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{downloadError}</div>
+      ) : null}
 
       <Card className="border-none bg-gradient-to-br from-amber-50 to-orange-100/60 shadow-lg shadow-amber-100/70">
         <CardHeader>

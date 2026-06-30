@@ -75,7 +75,7 @@ export default function RequestEmailDialog({
         }
 
         setRecipients(json.data);
-        setToEmails([]);
+        setToEmails(json.data?.defaultTo || []);
         setCcEmails(json.data?.defaultCc || []);
       } catch (e) {
         if (!cancelled) setError('Failed to load email recipients');

@@ -200,17 +200,18 @@ export async function GET(request) {
 
         if (todayCheckInStatus?.checkInTime || todayCheckInStatus?.lastSessionCheckInTime) {
           const checkInTime =
-            todayCheckInStatus.lastSessionCheckInTime ||
             todayCheckInStatus.checkInTime ||
+            todayCheckInStatus.lastSessionCheckInTime ||
             fromHistory?.checkInTime ||
             null;
-          const checkOutTime =
-            todayCheckInStatus.checkOutTime || fromHistory?.checkOutTime || null;
+          const isCheckedIn = todayCheckInStatus.status === 'checked-in';
+          const checkOutTime = isCheckedIn
+            ? null
+            : todayCheckInStatus.checkOutTime || fromHistory?.checkOutTime || null;
           const totalMinutes =
             todayCheckInStatus.totalMinutes ?? fromHistory?.totalMinutes ?? 0;
           const hasActiveSession =
-            todayCheckInStatus.status === 'checked-in' ||
-            (todayCheckInStatus.status === 'checked-out' && totalMinutes > 0);
+            isCheckedIn || (todayCheckInStatus.status === 'checked-out' && totalMinutes > 0);
 
           if (hasActiveSession && checkInTime) {
             return {
@@ -223,6 +224,28 @@ export async function GET(request) {
           }
         }
         return fromHistory || null;
+      };
+
+      const isTodayCheckedIn = (ymd) => ymd === todayKey && todayCheckInStatus?.status === 'checked-in';
+
+      const resolvePunchOut = (ymd, manualCheckOut, machinePunchOut) => {
+        if (isTodayCheckedIn(ymd)) return null;
+        return manualCheckOut || machinePunchOut || null;
+      };
+
+      const resolveLivePunchIn = (ymd, manualCheckIn, machinePunchIn) => {
+        if (isTodayCheckedIn(ymd) && todayCheckInStatus?.checkInTime) {
+          return todayCheckInStatus.checkInTime;
+        }
+        return manualCheckIn || machinePunchIn || null;
+      };
+
+      const resolveLiveHours = (ymd, manualMinutes, machineHours) => {
+        if (isTodayCheckedIn(ymd)) {
+          return parseFloat(((todayCheckInStatus.totalMinutes || 0) / 60).toFixed(2));
+        }
+        const manualHours = (manualMinutes || 0) / 60;
+        return parseFloat((manualHours > 0 ? manualHours : machineHours).toFixed(2));
       };
 
       const buildSeries = (startDate, endDate, records) => {
@@ -247,31 +270,32 @@ export async function GET(request) {
           const manualHasCheckin = Boolean(manual?.checkInTime);
 
           if (manualHasCheckin) {
-            const manualHours = (manual.totalMinutes || 0) / 60;
             const machineHours =
               rec?.hoursWorked != null && rec?.hoursWorked !== '' ? Number(rec.hoursWorked) : 0;
             out.push({
               date: ymd,
               day: toDayName(ymd),
               status: weekend ? 'Weekend' : 'Present',
-              hours: parseFloat((manualHours > 0 ? manualHours : machineHours).toFixed(2)),
-              punchIn: manual.checkInTime,
-              punchOut: manual.checkOutTime || rec?.punchOut || null,
-              checkInTime: manual.checkInTime,
-              checkOutTime: manual.checkOutTime || rec?.punchOut || null,
+              hours: resolveLiveHours(ymd, manual.totalMinutes, machineHours),
+              punchIn: resolveLivePunchIn(ymd, manual.checkInTime, rec?.punchIn || null),
+              punchOut: resolvePunchOut(ymd, manual.checkOutTime, rec?.punchOut || null),
+              checkInTime: resolveLivePunchIn(ymd, manual.checkInTime, rec?.punchIn || null),
+              checkOutTime: resolvePunchOut(ymd, manual.checkOutTime, rec?.punchOut || null),
               source: rec?.punchIn ? 'mixed' : 'manual',
             });
           } else {
             const machineStatus = normalizeMachineStatus(rec?.status);
             const present = Boolean(rec) || machineStatus.toLowerCase() === 'present';
             const status = machineStatus || (weekend ? 'Weekend' : present ? 'Present' : 'Absent');
+            const machineHours =
+              rec?.hoursWorked != null && rec?.hoursWorked !== '' ? Number(rec.hoursWorked) : 0;
             out.push({
               date: ymd,
               day: toDayName(ymd),
               status,
-              hours: rec?.hoursWorked != null && rec?.hoursWorked !== '' ? Number(rec.hoursWorked) : 0,
-              punchIn: rec?.punchIn || null,
-              punchOut: rec?.punchOut || null,
+              hours: resolveLiveHours(ymd, 0, machineHours),
+              punchIn: resolveLivePunchIn(ymd, null, rec?.punchIn || null),
+              punchOut: resolvePunchOut(ymd, null, rec?.punchOut || null),
               source: 'machine',
             });
           }
