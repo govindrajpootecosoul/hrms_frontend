@@ -21,6 +21,17 @@ const formatHmsTimer = (minutes) => {
 };
 
 const formatTime = (iso, source = 'manual') => {
+  const raw = iso == null ? '' : String(iso).trim();
+  if (/^\d{1,2}:\d{2}$/.test(raw)) {
+    const [hStr, mStr] = raw.split(':');
+    const h = Number(hStr);
+    const m = Number(mStr);
+    if (Number.isFinite(h) && Number.isFinite(m)) {
+      const mer = h >= 12 ? 'PM' : 'AM';
+      const h12 = h % 12 === 0 ? 12 : h % 12;
+      return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${mer}`;
+    }
+  }
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return '—';
   const drift = String(source || 'manual') === 'manual' ? 0 : BIOMETRIC_TIME_DRIFT_MINUTES;

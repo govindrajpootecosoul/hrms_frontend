@@ -20,6 +20,45 @@ export async function GET(request) {
 
     const authHeader = request.headers.get('authorization');
 
+    const fetchCheckinHistory = async () => {
+      const params = new URLSearchParams();
+      params.append('employeeId', employeeId);
+      params.append('limit', '100');
+      if (company) params.append('company', company);
+
+      const res = await fetch(`${API_BASE_URL}/employee/checkin/history?${params.toString()}`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authHeader ? { Authorization: authHeader } : {}),
+        },
+      });
+      if (!res.ok) return [];
+      const json = await res.json();
+      return json?.success && json?.data?.history ? json.data.history : [];
+    };
+
+    const fetchTodayCheckinStatus = async () => {
+      const params = new URLSearchParams();
+      params.append('employeeId', employeeId);
+      if (company) params.append('company', company);
+
+      try {
+        const res = await fetch(`${API_BASE_URL}/employee/checkin/status?${params.toString()}`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authHeader ? { Authorization: authHeader } : {}),
+          },
+        });
+        if (!res.ok) return null;
+        const json = await res.json();
+        return json?.success && json?.data ? json.data : null;
+      } catch {
+        return null;
+      }
+    };
+
     const asYmd = (d) => {
       const yyyy = d.getFullYear();
       const mm = String(d.getMonth() + 1).padStart(2, '0');
@@ -31,8 +70,22 @@ export async function GET(request) {
     const endOfMonthLocal = (d) => new Date(d.getFullYear(), d.getMonth() + 1, 0);
 
     const buildAttendanceFromMachine = async () => {
+      const [checkInHistory, todayCheckInStatus] = await Promise.all([
+        fetchCheckinHistory(),
+        fetchTodayCheckinStatus(),
+      ]);
+
+      const checkinByDate = new Map();
+      for (const record of checkInHistory) {
+        if (!record?.date) continue;
+        if (!checkinByDate.has(record.date)) {
+          checkinByDate.set(record.date, record);
+        }
+      }
+
       const now = new Date();
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const todayKey = asYmd(today);
 
       const last7End = new Date(today);
       const last7Start = new Date(today);
@@ -85,9 +138,12 @@ export async function GET(request) {
         fetchRange(prevMonthStart, prevMonthEnd),
       ]);
 
-      // If machine endpoint returns no records at all, fall back to check-in history attendance.
-      // This avoids showing all-Absent when empCode mapping is missing/mismatched.
-      if ((!r7 || r7.length === 0) && (!rThis || rThis.length === 0) && (!rPrev || rPrev.length === 0)) {
+      const hasManualCheckins = checkinByDate.size > 0;
+      const hasMachineRecords =
+        (r7 && r7.length > 0) || (rThis && rThis.length > 0) || (rPrev && rPrev.length > 0);
+
+      // Fall back to check-in-only path only when both sources are empty.
+      if (!hasMachineRecords && !hasManualCheckins && !todayCheckInStatus) {
         return null;
       }
 
@@ -138,12 +194,42 @@ export async function GET(request) {
         return '';
       };
 
+      const resolveManualForDay = (ymd) => {
+        const fromHistory = checkinByDate.get(ymd);
+        if (ymd !== todayKey) return fromHistory || null;
+
+        if (todayCheckInStatus?.checkInTime || todayCheckInStatus?.lastSessionCheckInTime) {
+          const checkInTime =
+            todayCheckInStatus.lastSessionCheckInTime ||
+            todayCheckInStatus.checkInTime ||
+            fromHistory?.checkInTime ||
+            null;
+          const checkOutTime =
+            todayCheckInStatus.checkOutTime || fromHistory?.checkOutTime || null;
+          const totalMinutes =
+            todayCheckInStatus.totalMinutes ?? fromHistory?.totalMinutes ?? 0;
+          const hasActiveSession =
+            todayCheckInStatus.status === 'checked-in' ||
+            (todayCheckInStatus.status === 'checked-out' && totalMinutes > 0);
+
+          if (hasActiveSession && checkInTime) {
+            return {
+              date: ymd,
+              checkInTime,
+              checkOutTime,
+              totalMinutes,
+              status: todayCheckInStatus.status,
+            };
+          }
+        }
+        return fromHistory || null;
+      };
+
       const buildSeries = (startDate, endDate, records) => {
         const byDate = new Map();
         for (const r of records) {
           const dayKey = ymdFromRecord(r);
           if (!dayKey) continue;
-          // Prefer explicit DB status if present; fallback to punch presence.
           const status = normalizeMachineStatus(r.status);
           const hasIn = r.punchIn != null && String(r.punchIn).trim() !== '';
           const isPresentByStatus = status.toLowerCase() === 'present';
@@ -156,19 +242,39 @@ export async function GET(request) {
         while (cur <= endDate) {
           const ymd = asYmd(cur);
           const rec = byDate.get(ymd);
-          const machineStatus = normalizeMachineStatus(rec?.status);
+          const manual = resolveManualForDay(ymd);
           const weekend = isWeekendYmd(ymd);
-          const present = Boolean(rec) || machineStatus.toLowerCase() === 'present';
-          const status = machineStatus || (weekend ? 'Weekend' : present ? 'Present' : 'Absent');
-          out.push({
-            date: ymd,
-            day: toDayName(ymd),
-            status,
-            hours: rec?.hoursWorked != null && rec?.hoursWorked !== '' ? Number(rec.hoursWorked) : 0,
-            punchIn: rec?.punchIn || null,
-            punchOut: rec?.punchOut || null,
-            source: 'machine',
-          });
+          const manualHasCheckin = Boolean(manual?.checkInTime);
+
+          if (manualHasCheckin) {
+            const manualHours = (manual.totalMinutes || 0) / 60;
+            const machineHours =
+              rec?.hoursWorked != null && rec?.hoursWorked !== '' ? Number(rec.hoursWorked) : 0;
+            out.push({
+              date: ymd,
+              day: toDayName(ymd),
+              status: weekend ? 'Weekend' : 'Present',
+              hours: parseFloat((manualHours > 0 ? manualHours : machineHours).toFixed(2)),
+              punchIn: manual.checkInTime,
+              punchOut: manual.checkOutTime || rec?.punchOut || null,
+              checkInTime: manual.checkInTime,
+              checkOutTime: manual.checkOutTime || rec?.punchOut || null,
+              source: rec?.punchIn ? 'mixed' : 'manual',
+            });
+          } else {
+            const machineStatus = normalizeMachineStatus(rec?.status);
+            const present = Boolean(rec) || machineStatus.toLowerCase() === 'present';
+            const status = machineStatus || (weekend ? 'Weekend' : present ? 'Present' : 'Absent');
+            out.push({
+              date: ymd,
+              day: toDayName(ymd),
+              status,
+              hours: rec?.hoursWorked != null && rec?.hoursWorked !== '' ? Number(rec.hoursWorked) : 0,
+              punchIn: rec?.punchIn || null,
+              punchOut: rec?.punchOut || null,
+              source: 'machine',
+            });
+          }
           cur.setDate(cur.getDate() + 1);
         }
         return out.sort((a, b) => (a.date < b.date ? 1 : -1));

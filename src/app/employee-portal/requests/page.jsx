@@ -18,6 +18,8 @@ import { Calendar as CalendarIcon, ClipboardSignature, Headphones, Receipt, Refr
 import { API_BASE_URL } from '@/lib/utils/constants';
 import { useAuth } from '@/lib/context/AuthContext';
 import { useToast } from '@/components/common/Toast';
+import RequestEmailDialog from '@/components/employee-portal/RequestEmailDialog';
+import RequestThread from '@/components/employee-portal/RequestThread';
 
 const expenseTemplates = [
   { id: 'meal', label: 'Meal', amount: '₹750', hint: 'Dinner with client' },
@@ -106,6 +108,8 @@ export default function EmployeeRequestsPage() {
   const [teamRequests, setTeamRequests] = useState([]);
   const [loadingTeamRequests, setLoadingTeamRequests] = useState(false);
   const [decisionBusyId, setDecisionBusyId] = useState(null);
+  const [emailDialogOpen, setEmailDialogOpen] = useState(false);
+  const [pendingEmailRequest, setPendingEmailRequest] = useState(null);
   const employeeId = user?.employeeId;
   const requestsCompanyKey =
     (user?.company && String(user.company).trim()) ||
@@ -347,6 +351,18 @@ export default function EmployeeRequestsPage() {
     }
   };
 
+  const normalizeRequestId = (value) => {
+    if (!value) return '';
+    if (typeof value === 'string') return value;
+    if (value?.$oid) return String(value.$oid);
+    return String(value);
+  };
+
+  const openEmailDialogBeforeSubmit = ({ requestPayload, requestLabel }) => {
+    setPendingEmailRequest({ requestPayload, requestLabel });
+    setEmailDialogOpen(true);
+  };
+
   const handleLeaveSubmit = async () => {
     // Validation
     if (!leaveType) {
@@ -364,57 +380,31 @@ export default function EmployeeRequestsPage() {
       return;
     }
 
-    setSubmitting(true);
+    const company =
+      (user?.company && String(user.company).trim()) ||
+      (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
 
-    try {
-      const token = localStorage.getItem('auth_token');
-      const company =
-        (user?.company && String(user.company).trim()) ||
-        (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
+    const requestData = {
+      employeeId: user?.employeeId || 'default',
+      type: 'time-off',
+      leaveType: leaveType,
+      dateRange: `${format(dateRange.from, 'yyyy-MM-dd')} to ${format(dateRange.to, 'yyyy-MM-dd')}`,
+      reason: reason.trim(),
+    };
 
-      const requestData = {
-        employeeId: user?.employeeId || 'default',
-        type: 'time-off',
-        leaveType: leaveType,
-        dateRange: `${format(dateRange.from, 'yyyy-MM-dd')} to ${format(dateRange.to, 'yyyy-MM-dd')}`,
-        reason: reason.trim()
-      };
+    openEmailDialogBeforeSubmit({
+      requestPayload: requestData,
+      requestLabel: leaveType === 'Work From Home' ? 'WFH' : 'leave',
+    });
+  };
 
-      const headers = {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      };
-      if (company) {
-        headers['x-company'] = company;
-      }
-
-      const res = await fetch('/api/portals/employee-portal/attendance-request', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(requestData)
-      });
-
-      const json = await res.json();
-
-      if (res.ok && json.success) {
-        toast.success('Leave request submitted successfully! Your manager will be notified.');
-        
-        // Reset form
-        setLeaveType(undefined);
-        setDateRange({ from: new Date(), to: addDays(new Date(), 1) });
-        setReason('');
-        
-        // Refresh leave requests list
-        await fetchLeaveRequests();
-      } else {
-        toast.error(json.error || 'Failed to submit leave request. Please try again.');
-      }
-    } catch (err) {
-      console.error('Submit leave request error:', err);
-      toast.error('An error occurred while submitting your request. Please try again.');
-    } finally {
-      setSubmitting(false);
-    }
+  const handleEmailDialogSent = () => {
+    setLeaveType(undefined);
+    setDateRange({ from: new Date(), to: addDays(new Date(), 1) });
+    setReason('');
+    setPendingEmailRequest(null);
+    toast.success('Leave request submitted successfully!');
+    fetchLeaveRequests();
   };
 
   return (
@@ -633,6 +623,13 @@ export default function EmployeeRequestsPage() {
                                 <p className="text-red-600"><span className="font-medium">Rejection Reason:</span> {req.rejectionReason}</p>
                               )}
                             </div>
+                            <RequestThread
+                              requestId={normalizeRequestId(req.id)}
+                              thread={req.emailThread}
+                              company={requestsCompanyKey}
+                              user={user}
+                              onReplied={fetchLeaveRequests}
+                            />
                           </div>
                         </div>
                       </div>
@@ -729,6 +726,13 @@ export default function EmployeeRequestsPage() {
                                 </p>
                               )}
                             </div>
+                            <RequestThread
+                              requestId={normalizeRequestId(req.id)}
+                              thread={req.emailThread}
+                              company={requestsCompanyKey}
+                              user={user}
+                              onReplied={fetchLeaveRequests}
+                            />
                           </div>
                         </div>
                       </div>
@@ -808,6 +812,15 @@ export default function EmployeeRequestsPage() {
                                 {req.reason}
                               </div>
                             ) : null}
+                            <RequestThread
+                              requestId={normalizeRequestId(req.id)}
+                              thread={req.emailThread}
+                              company={requestsCompanyKey}
+                              user={user}
+                              canReply
+                              authorRole="manager"
+                              onReplied={fetchTeamRequests}
+                            />
                           </div>
 
                           <div className="flex items-center gap-2 sm:justify-end">
@@ -931,6 +944,18 @@ export default function EmployeeRequestsPage() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      <RequestEmailDialog
+        open={emailDialogOpen}
+        onOpenChange={setEmailDialogOpen}
+        requestPayload={pendingEmailRequest?.requestPayload}
+        employeeId={employeeId}
+        company={requestsCompanyKey}
+        user={user}
+        requestLabel={pendingEmailRequest?.requestLabel}
+        onSent={handleEmailDialogSent}
+        onCancel={() => setPendingEmailRequest(null)}
+      />
     </div>
   );
 }

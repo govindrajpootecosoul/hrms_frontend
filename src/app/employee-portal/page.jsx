@@ -24,6 +24,7 @@ import {
   Users,
 } from 'lucide-react';
 import AttendanceHomeCard from './components/AttendanceHomeCard';
+import RequestEmailDialog from '@/components/employee-portal/RequestEmailDialog';
 // Removed mock data - using live data from backend
 
 const getTodayKey = () => new Date().toISOString().split('T')[0];
@@ -132,6 +133,8 @@ const EmployeePortalHome = () => {
     to: getTodayKey(),
     reason: '',
   });
+  const [emailDialogOpen, setEmailDialogOpen] = useState(false);
+  const [pendingEmailRequest, setPendingEmailRequest] = useState(null);
 
   // Company for API calls: profile first (any tenant), then email domain (legacy)
   useEffect(() => {
@@ -420,43 +423,24 @@ const EmployeePortalHome = () => {
       return;
     }
 
-    try {
-      setLeaveSubmitting(true);
-      setLeaveMessage(null);
-      const token = localStorage.getItem('auth_token');
-      const company = selectedCompany || (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
+    setPendingEmailRequest({
+      requestPayload: {
+        employeeId: user.employeeId,
+        type: 'time-off',
+        leaveType: leaveForm.leaveType,
+        dateRange: `${leaveForm.from} to ${leaveForm.to}`,
+        reason: leaveForm.reason.trim(),
+      },
+      requestLabel: leaveForm.leaveType === 'Work From Home' ? 'WFH' : 'leave',
+    });
+    setEmailDialogOpen(true);
+  };
 
-      const headers = {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      };
-      if (company) headers['x-company'] = company;
-
-      const res = await fetch('/api/portals/employee-portal/attendance-request', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          employeeId: user.employeeId,
-          type: 'time-off',
-          leaveType: leaveForm.leaveType,
-          dateRange: `${leaveForm.from} to ${leaveForm.to}`,
-          reason: leaveForm.reason.trim(),
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json?.success) {
-        setLeaveMessage({ type: 'error', text: json?.error || 'Failed to submit leave request.' });
-        return;
-      }
-      setLeaveMessage({ type: 'success', text: 'Leave request submitted.' });
-      // Reset but keep dates convenient.
-      setLeaveForm((prev) => ({ ...prev, reason: '' }));
-      setTimeout(() => setLeaveOpen(false), 700);
-    } catch (e) {
-      setLeaveMessage({ type: 'error', text: 'Failed to submit leave request.' });
-    } finally {
-      setLeaveSubmitting(false);
-    }
+  const handleLeaveEmailSent = () => {
+    setLeaveMessage({ type: 'success', text: 'Leave request submitted.' });
+    setLeaveForm((prev) => ({ ...prev, reason: '' }));
+    setPendingEmailRequest(null);
+    setTimeout(() => setLeaveOpen(false), 700);
   };
 
   return (
@@ -877,6 +861,18 @@ const EmployeePortalHome = () => {
           </div>
         </div>
       ) : null}
+
+      <RequestEmailDialog
+        open={emailDialogOpen}
+        onOpenChange={setEmailDialogOpen}
+        requestPayload={pendingEmailRequest?.requestPayload}
+        employeeId={user?.employeeId}
+        company={selectedCompany}
+        user={user}
+        requestLabel={pendingEmailRequest?.requestLabel}
+        onSent={handleLeaveEmailSent}
+        onCancel={() => setPendingEmailRequest(null)}
+      />
     </div>
   );
 };

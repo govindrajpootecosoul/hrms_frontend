@@ -14,6 +14,8 @@ import { AlarmClock, BarChart3, CalendarDays, Clock4, Percent, Send, Timer } fro
 import { eachDayOfInterval, endOfMonth, format, getDaysInMonth, isWeekend, startOfMonth, subMonths } from 'date-fns';
 import { API_BASE_URL, CHECKIN_STATUS_POLL_MS } from '@/lib/utils/constants';
 import { usePageVisible } from '@/lib/hooks/usePageVisible';
+import RequestEmailDialog from '@/components/employee-portal/RequestEmailDialog';
+import RequestThread from '@/components/employee-portal/RequestThread';
 
 const legendMeta = [
   { key: 'present', label: 'Present', dot: 'bg-emerald-500' },
@@ -188,6 +190,11 @@ const minutesToClock12 = (mins) => {
 const BIOMETRIC_TIME_DRIFT_MINUTES = 6;
 
 const formatPunchTime = (iso, source = 'manual') => {
+  const raw = iso == null ? '' : String(iso).trim();
+  if (/^\d{1,2}:\d{2}$/.test(raw)) {
+    const mins = parseClockToMinutes(raw);
+    if (mins != null) return minutesToClock12(mins);
+  }
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return '—';
   const drift = String(source || 'manual') === 'manual' ? 0 : BIOMETRIC_TIME_DRIFT_MINUTES;
@@ -294,6 +301,8 @@ function EmployeeAttendancePageContent() {
   const [teamRequests, setTeamRequests] = useState([]);
   const [loadingTeamRequests, setLoadingTeamRequests] = useState(false);
   const [decisionBusyId, setDecisionBusyId] = useState(null);
+  const [emailDialogOpen, setEmailDialogOpen] = useState(false);
+  const [pendingEmailRequest, setPendingEmailRequest] = useState(null);
   const teamRequestsFetchedOnce = useRef(false);
   const teamLeaveSectionRef = useRef(null);
   /** Manager team leave list: all | approved | pending | rejected */
@@ -564,6 +573,29 @@ function EmployeeAttendancePageContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageVisible, user?.employeeId, selectedCompany, serverOffsetMs]);
 
+  const normalizeRequestId = (value) => {
+    if (!value) return '';
+    if (typeof value === 'string') return value;
+    if (value?.$oid) return String(value.$oid);
+    return String(value);
+  };
+
+  const openEmailDialogBeforeSubmit = ({ requestPayload, requestLabel }) => {
+    setPendingEmailRequest({ requestPayload, requestLabel });
+    setEmailDialogOpen(true);
+  };
+
+  const resetRequestForm = (type) => {
+    if (type === 'regularization') {
+      setRegularizationForm({ date: '', timeWindow: '', notes: '' });
+      setRegularizationTime({ start: '', end: '' });
+    } else if (type === 'on-duty') {
+      setOnDutyForm({ date: '', location: '', details: '' });
+    } else if (type === 'time-off') {
+      setTimeOffForm({ from: '', to: '', reason: '', leaveType: '' });
+    }
+  };
+
   // Handle attendance request submission
   const handleSubmitRequest = async (type) => {
     if (!user?.employeeId) {
@@ -571,90 +603,84 @@ function EmployeeAttendancePageContent() {
       return;
     }
 
-    setSubmitting(true);
     setSubmitMessage({ type: '', text: '' });
 
+    const company = selectedCompany || (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
+
+    let requestData = {
+      employeeId: user.employeeId,
+      type,
+    };
+
+    if (type === 'regularization') {
+      if (!regularizationForm.date || !regularizationTime.start || !regularizationTime.end) {
+        setSubmitMessage({ type: 'error', text: 'Please fill in all required fields' });
+        return;
+      }
+      requestData = {
+        ...requestData,
+        date: regularizationForm.date,
+        timeWindow: regularizationForm.timeWindow,
+        notes: regularizationForm.notes,
+      };
+    } else if (type === 'on-duty') {
+      if (!onDutyForm.date || !onDutyForm.location) {
+        setSubmitMessage({ type: 'error', text: 'Please fill in all required fields' });
+        return;
+      }
+      requestData = {
+        ...requestData,
+        date: onDutyForm.date,
+        location: onDutyForm.location,
+        details: onDutyForm.details,
+      };
+    } else if (type === 'time-off') {
+      if (!timeOffForm.from || !timeOffForm.to || !timeOffForm.reason || !timeOffForm.leaveType) {
+        setSubmitMessage({ type: 'error', text: 'Please fill in all required fields including leave type' });
+        return;
+      }
+      const dateRange = `${timeOffForm.from} to ${timeOffForm.to}`;
+      requestData = {
+        ...requestData,
+        dateRange,
+        reason: timeOffForm.reason,
+        leaveType: timeOffForm.leaveType,
+      };
+    }
+
+    if (type === 'regularization' || type === 'time-off') {
+      const label =
+        type === 'regularization'
+          ? 'regularization'
+          : timeOffForm.leaveType === 'Work From Home'
+            ? 'WFH'
+            : 'leave';
+      openEmailDialogBeforeSubmit({ requestPayload: requestData, requestLabel: label });
+      return;
+    }
+
+    // On-duty: submit directly (no email step)
+    setSubmitting(true);
     try {
       const token = localStorage.getItem('auth_token');
-      const company = selectedCompany || (typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null);
-      
-      let requestData = {
-        employeeId: user.employeeId,
-        type
-      };
-
-      if (type === 'regularization') {
-        if (!regularizationForm.date || !regularizationTime.start || !regularizationTime.end) {
-          setSubmitMessage({ type: 'error', text: 'Please fill in all required fields' });
-          setSubmitting(false);
-          return;
-        }
-        requestData = {
-          ...requestData,
-          date: regularizationForm.date,
-          timeWindow: regularizationForm.timeWindow,
-          notes: regularizationForm.notes
-        };
-      } else if (type === 'on-duty') {
-        if (!onDutyForm.date || !onDutyForm.location) {
-          setSubmitMessage({ type: 'error', text: 'Please fill in all required fields' });
-          setSubmitting(false);
-          return;
-        }
-        requestData = {
-          ...requestData,
-          date: onDutyForm.date,
-          location: onDutyForm.location,
-          details: onDutyForm.details
-        };
-      } else if (type === 'time-off') {
-        if (!timeOffForm.from || !timeOffForm.to || !timeOffForm.reason || !timeOffForm.leaveType) {
-          setSubmitMessage({ type: 'error', text: 'Please fill in all required fields including leave type' });
-          setSubmitting(false);
-          return;
-        }
-        const dateRange = `${timeOffForm.from} to ${timeOffForm.to}`;
-        requestData = {
-          ...requestData,
-          dateRange,
-          reason: timeOffForm.reason,
-          leaveType: timeOffForm.leaveType
-        };
-      }
-
       const headers = {
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       };
-      if (company) {
-        headers['x-company'] = company;
-      }
+      if (company) headers['x-company'] = company;
 
       const res = await fetch('/api/portals/employee-portal/attendance-request', {
         method: 'POST',
         headers,
-        body: JSON.stringify(requestData)
+        body: JSON.stringify(requestData),
       });
 
       const json = await res.json();
 
       if (res.ok && json.success) {
         setSubmitMessage({ type: 'success', text: 'Request submitted successfully!' });
-        
-        // Reset form
-        if (type === 'regularization') {
-          setRegularizationForm({ date: '', timeWindow: '', notes: '' });
-          setRegularizationTime({ start: '', end: '' });
-        } else if (type === 'on-duty') {
-          setOnDutyForm({ date: '', location: '', details: '' });
-        } else if (type === 'time-off') {
-          setTimeOffForm({ from: '', to: '', reason: '', leaveType: '' });
-        }
-
-        // Clear message after 3 seconds
-        setTimeout(() => {
-          setSubmitMessage({ type: '', text: '' });
-        }, 3000);
+        resetRequestForm(type);
+        setTimeout(() => setSubmitMessage({ type: '', text: '' }), 3000);
       } else {
         setSubmitMessage({ type: 'error', text: json.error || 'Failed to submit request' });
       }
@@ -664,6 +690,21 @@ function EmployeeAttendancePageContent() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleEmailDialogSent = () => {
+    const requestLabel = pendingEmailRequest?.requestLabel;
+    const type =
+      requestLabel === 'regularization'
+        ? 'regularization'
+        : requestLabel === 'WFH' || requestLabel === 'leave'
+          ? 'time-off'
+          : null;
+    if (type) resetRequestForm(type);
+    setPendingEmailRequest(null);
+    setSubmitMessage({ type: 'success', text: 'Request submitted successfully!' });
+    fetchMyAttendanceRequests();
+    setTimeout(() => setSubmitMessage({ type: '', text: '' }), 3000);
   };
 
   // Get attendance data based on timeframe
@@ -828,8 +869,12 @@ function EmployeeAttendancePageContent() {
                 <td className="px-5 py-4">
                   <StatusPill status={day.status} />
                 </td>
-                <td className="px-5 py-4 text-slate-600">{shiftPunchLabel(day.punchIn)}</td>
-                <td className="px-5 py-4 text-slate-600">{shiftPunchLabel(day.punchOut)}</td>
+                <td className="px-5 py-4 text-slate-600">
+                  {formatPunchTime(day.punchIn || day.checkInTime, day.source === 'machine' ? 'machine' : 'manual')}
+                </td>
+                <td className="px-5 py-4 text-slate-600">
+                  {formatPunchTime(day.punchOut || day.checkOutTime, day.source === 'machine' ? 'machine' : 'manual')}
+                </td>
                 <td className="px-5 py-4 text-right font-semibold text-slate-900">{day.hours ? `${Number(day.hours).toFixed(1)}h` : '—'}</td>
               </tr>
             ))}
@@ -1263,6 +1308,15 @@ function EmployeeAttendancePageContent() {
                                       <span className="text-rose-600">Reason:</span> {req.rejectionReason}
                                     </div>
                                   ) : null}
+                                  <RequestThread
+                                    requestId={normalizeRequestId(req.id)}
+                                    thread={req.emailThread}
+                                    company={selectedCompany}
+                                    user={user}
+                                    canReply
+                                    authorRole="manager"
+                                    onReplied={fetchTeamRequests}
+                                  />
                                 </div>
 
                                 {status === 'pending' ? (
@@ -1426,12 +1480,19 @@ function EmployeeAttendancePageContent() {
                                   <span className="text-slate-500">Details:</span> {req.details}
                                 </div>
                               ) : null}
-                              {req.rejectionReason ? (
-                                <div className="text-rose-700">
-                                  <span className="text-rose-600">Rejection reason:</span> {req.rejectionReason}
+                                  {req.rejectionReason ? (
+                                    <div className="text-rose-700">
+                                      <span className="text-rose-600">Rejection reason:</span> {req.rejectionReason}
+                                    </div>
+                                  ) : null}
+                                  <RequestThread
+                                    requestId={normalizeRequestId(req.id)}
+                                    thread={req.emailThread}
+                                    company={selectedCompany}
+                                    user={user}
+                                    onReplied={fetchMyAttendanceRequests}
+                                  />
                                 </div>
-                              ) : null}
-                            </div>
                           </div>
                         );
                       })}
@@ -1738,6 +1799,18 @@ function EmployeeAttendancePageContent() {
           </GlassCard>
         </div>
       </div>
+
+      <RequestEmailDialog
+        open={emailDialogOpen}
+        onOpenChange={setEmailDialogOpen}
+        requestPayload={pendingEmailRequest?.requestPayload}
+        employeeId={user?.employeeId}
+        company={selectedCompany}
+        user={user}
+        requestLabel={pendingEmailRequest?.requestLabel}
+        onSent={handleEmailDialogSent}
+        onCancel={() => setPendingEmailRequest(null)}
+      />
     </div>
   );
 }
