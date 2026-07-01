@@ -6,6 +6,7 @@ import { Calendar as CalendarIcon } from 'lucide-react';
 import { DayPicker } from 'react-day-picker';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import { getLeaveWfhDateWindow, isDateInLeaveWfhWindow } from '@/lib/utils/leaveRequestDateWindow';
 import {
   nativeCalendarClassNames,
   nativeCalendarComponents,
@@ -29,10 +30,9 @@ export default function LeaveDateRangePicker({
   disabled = false,
 }) {
   const [open, setOpen] = useState(false);
-  const currentYear = new Date().getFullYear();
-  const todayStart = useMemo(() => startOfDay(new Date()), []);
+  const { min: minDate, max: maxDate, today } = useMemo(() => getLeaveWfhDateWindow(), []);
 
-  const isBeforeToday = (date) => date && startOfDay(date) < todayStart;
+  const isOutOfWindow = (date) => date && !isDateInLeaveWfhWindow(date);
 
   const handleSelect = (range) => {
     if (!range?.from) {
@@ -40,7 +40,7 @@ export default function LeaveDateRangePicker({
       return;
     }
 
-    if (isBeforeToday(range.from) || (range.to && isBeforeToday(range.to))) {
+    if (isOutOfWindow(range.from) || (range.to && isOutOfWindow(range.to))) {
       return;
     }
 
@@ -99,10 +99,10 @@ export default function LeaveDateRangePicker({
           showOutsideDays
           captionLayout="dropdown"
           navLayout="after"
-          defaultMonth={todayStart}
-          startMonth={todayStart}
-          endMonth={new Date(currentYear + 5, 11)}
-          disabled={{ before: todayStart }}
+          defaultMonth={today}
+          startMonth={minDate}
+          endMonth={maxDate}
+          disabled={{ before: minDate, after: maxDate }}
           excludeDisabled
           classNames={nativeCalendarClassNames}
           components={nativeCalendarComponents}

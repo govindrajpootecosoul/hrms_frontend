@@ -23,6 +23,12 @@ import {
   Users,
 } from 'lucide-react';
 import AttendanceHomeCard from './components/AttendanceHomeCard';
+import {
+  leaveWfhMaxDateKey,
+  leaveWfhMinDateKey,
+  leaveWfhWindowErrorMessage,
+  validateLeaveWfhDateRange,
+} from '@/lib/utils/leaveRequestDateWindow';
 // Removed mock data - using live data from backend
 
 const getTodayKey = () => new Date().toISOString().split('T')[0];
@@ -130,6 +136,7 @@ const EmployeePortalHome = () => {
     from: getTodayKey(),
     to: getTodayKey(),
     reason: '',
+    leaveDuration: 'full',
   });
 
   // Company for API calls: profile first (any tenant), then email domain (legacy)
@@ -418,6 +425,19 @@ const EmployeePortalHome = () => {
       setLeaveMessage({ type: 'error', text: 'Please fill all fields.' });
       return;
     }
+    const isHalfDay = leaveForm.leaveDuration === 'half';
+    if (isHalfDay && leaveForm.from !== leaveForm.to) {
+      setLeaveMessage({ type: 'error', text: 'Half-day leave must be for a single date.' });
+      return;
+    }
+
+    const fromDate = leaveForm.from ? new Date(`${leaveForm.from}T00:00:00`) : null;
+    const toDate = leaveForm.to ? new Date(`${leaveForm.to}T00:00:00`) : null;
+    const windowCheck = validateLeaveWfhDateRange(fromDate, toDate);
+    if (!windowCheck.ok) {
+      setLeaveMessage({ type: 'error', text: windowCheck.error || leaveWfhWindowErrorMessage() });
+      return;
+    }
 
     const company =
       selectedCompany ||
@@ -449,6 +469,7 @@ const EmployeePortalHome = () => {
             leaveType: leaveForm.leaveType,
             dateRange: `${leaveForm.from} to ${leaveForm.to}`,
             reason: leaveForm.reason.trim(),
+            halfDay: isHalfDay,
           }),
         }
       );
@@ -842,13 +863,41 @@ const EmployeePortalHome = () => {
                   </select>
                 </div>
 
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">Duration</label>
+                  <select
+                    value={leaveForm.leaveDuration}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setLeaveForm((p) => ({
+                        ...p,
+                        leaveDuration: value,
+                        to: value === 'half' ? p.from : p.to,
+                      }));
+                    }}
+                    className="mt-2 h-11 w-full rounded-2xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-slate-400"
+                  >
+                    <option value="full">Full day</option>
+                    <option value="half">Half day (0.5)</option>
+                  </select>
+                </div>
+
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <label className="text-xs font-semibold text-slate-600">From</label>
                     <input
                       type="date"
                       value={leaveForm.from}
-                      onChange={(e) => setLeaveForm((p) => ({ ...p, from: e.target.value }))}
+                      onChange={(e) => {
+                        const from = e.target.value;
+                        setLeaveForm((p) => ({
+                          ...p,
+                          from,
+                          to: p.leaveDuration === 'half' ? from : p.to,
+                        }));
+                      }}
+                      min={leaveWfhMinDateKey()}
+                      max={leaveWfhMaxDateKey()}
                       className="mt-2 h-11 w-full rounded-2xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-slate-400"
                     />
                   </div>
@@ -858,7 +907,10 @@ const EmployeePortalHome = () => {
                       type="date"
                       value={leaveForm.to}
                       onChange={(e) => setLeaveForm((p) => ({ ...p, to: e.target.value }))}
-                      className="mt-2 h-11 w-full rounded-2xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-slate-400"
+                      min={leaveWfhMinDateKey()}
+                      max={leaveWfhMaxDateKey()}
+                      disabled={leaveForm.leaveDuration === 'half'}
+                      className="mt-2 h-11 w-full rounded-2xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-slate-400 disabled:bg-slate-50 disabled:text-slate-500"
                     />
                   </div>
                 </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { dedupedFetch } from '@/lib/utils/apiFetchDedupe';
 import { addDays, format } from 'date-fns';
 import { mockData } from '@/lib/api';
@@ -19,6 +19,12 @@ import { API_BASE_URL } from '@/lib/utils/constants';
 import { useAuth } from '@/lib/context/AuthContext';
 import { useToast } from '@/components/common/Toast';
 import RequestThread from '@/components/employee-portal/RequestThread';
+import {
+  getLeaveWfhDateWindow,
+  isDateInLeaveWfhWindow,
+  leaveWfhWindowErrorMessage,
+  validateLeaveWfhDateRange,
+} from '@/lib/utils/leaveRequestDateWindow';
 
 const expenseTemplates = [
   { id: 'meal', label: 'Meal', amount: '₹750', hint: 'Dinner with client' },
@@ -26,7 +32,7 @@ const expenseTemplates = [
   { id: 'supplies', label: 'Supplies', amount: '₹600', hint: 'Desk accessories' },
 ];
 
-const LEAVE_TYPES = ['Casual Leave', 'Sick Leave', 'Earned Leave', 'Work From Home', 'Compensatory Off', 'LOP'];
+const LEAVE_TYPES = ['Casual Leave', 'Sick Leave', 'Earned Leave', 'Work From Home', 'Compensatory Off', 'Maternity Leave', 'LOP'];
 
 function FloatingField({ id, label, children }) {
   return (
@@ -94,6 +100,7 @@ export default function EmployeeRequestsPage() {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState('leave');
   const [leaveType, setLeaveType] = useState(undefined);
+  const [leaveDuration, setLeaveDuration] = useState('full');
   const [dateRange, setDateRange] = useState({ from: new Date(), to: addDays(new Date(), 1) });
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -114,9 +121,9 @@ export default function EmployeeRequestsPage() {
     '';
   const requests = requestsData?.recentRequests || [];
   const leaveBalances = requestsData?.leaveBalances || [];
-  const totalAvailableLeave = leaveBalances
-    .filter((b) => String(b?.type || '').toLowerCase() !== 'lop')
-    .reduce((sum, b) => sum + (Number.isFinite(Number(b?.balance)) ? Number(b.balance) : 0), 0);
+  const leaveDateWindow = useMemo(() => getLeaveWfhDateWindow(), []);
+  const casualLeaveBalance = Number(leaveBalances.find((b) => b.type === 'Casual Leave')?.balance ?? 0);
+  const wfhBalance = Number(leaveBalances.find((b) => b.type === 'Work From Home')?.balance ?? 0);
 
   useEffect(() => {
     const fetchRequests = async () => {
@@ -366,6 +373,18 @@ export default function EmployeeRequestsPage() {
       return;
     }
 
+    const isHalfDay = leaveDuration === 'half';
+    if (isHalfDay && format(dateRange.from, 'yyyy-MM-dd') !== format(dateRange.to, 'yyyy-MM-dd')) {
+      toast.error('Half-day leave must be for a single date');
+      return;
+    }
+
+    const windowCheck = validateLeaveWfhDateRange(dateRange.from, dateRange.to);
+    if (!windowCheck.ok) {
+      toast.error(windowCheck.error || leaveWfhWindowErrorMessage());
+      return;
+    }
+
     if (!reason.trim()) {
       toast.error('Please provide a reason for your leave request');
       return;
@@ -381,6 +400,7 @@ export default function EmployeeRequestsPage() {
       leaveType: leaveType,
       dateRange: `${format(dateRange.from, 'yyyy-MM-dd')} to ${format(dateRange.to, 'yyyy-MM-dd')}`,
       reason: reason.trim(),
+      halfDay: isHalfDay,
     };
 
     setSubmitting(true);
@@ -407,6 +427,7 @@ export default function EmployeeRequestsPage() {
 
       if (res.ok && json?.success) {
         setLeaveType(undefined);
+        setLeaveDuration('full');
         setDateRange({ from: new Date(), to: addDays(new Date(), 1) });
         setReason('');
         toast.success('Leave request submitted! HR has been notified by email.');
@@ -467,7 +488,7 @@ export default function EmployeeRequestsPage() {
                           <SelectValue placeholder="Select leave type" />
                         </SelectTrigger>
                         <SelectContent className="z-[100]">
-                          {LEAVE_TYPES.map((type) => (
+                          {(leaveBalances.length ? leaveBalances.map((b) => b.type) : LEAVE_TYPES).map((type) => (
                             <SelectItem key={type} value={type}>
                               {type}
                             </SelectItem>
@@ -480,6 +501,29 @@ export default function EmployeeRequestsPage() {
                     </div>
 
                     <div className="group relative">
+                      <Select
+                        value={leaveDuration}
+                        onValueChange={(value) => {
+                          setLeaveDuration(value);
+                          if (value === 'half' && dateRange.from) {
+                            setDateRange((prev) => ({ from: prev.from, to: prev.from }));
+                          }
+                        }}
+                      >
+                        <SelectTrigger id="leave-duration" className="h-12 rounded-2xl border-slate-300 bg-white pt-5 text-slate-900">
+                          <SelectValue placeholder="Duration" />
+                        </SelectTrigger>
+                        <SelectContent className="z-[100]">
+                          <SelectItem value="full">Full day</SelectItem>
+                          <SelectItem value="half">Half day (0.5)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <label htmlFor="leave-duration" className="pointer-events-none absolute left-3 top-2 text-[11px] font-semibold text-slate-500">
+                        Duration
+                      </label>
+                    </div>
+
+                    <div className="group relative sm:col-span-2">
                       <Popover>
                         <PopoverTrigger asChild>
                           <Button
@@ -500,7 +544,19 @@ export default function EmployeeRequestsPage() {
                             <Calendar
                               mode="range"
                               selected={dateRange}
-                              onSelect={(range) => setDateRange(range ?? { from: undefined, to: undefined })}
+                              onSelect={(range) => {
+                                const next = range ?? { from: undefined, to: undefined };
+                                if (next.from && !isDateInLeaveWfhWindow(next.from)) return;
+                                if (next.to && !isDateInLeaveWfhWindow(next.to)) return;
+                                if (leaveDuration === 'half' && next.from) {
+                                  setDateRange({ from: next.from, to: next.from });
+                                  return;
+                                }
+                                setDateRange(next);
+                              }}
+                              disabled={(date) => !isDateInLeaveWfhWindow(date)}
+                              fromDate={leaveDateWindow.min}
+                              toDate={leaveDateWindow.max}
                               numberOfMonths={2}
                               initialFocus
                             />
@@ -536,15 +592,30 @@ export default function EmployeeRequestsPage() {
 
                 <div className="rounded-2xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Leave balance</p>
-                  <div className="mt-2 flex items-end justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-                    <div>
-                      <p className="text-xs font-semibold text-slate-600">Total available</p>
-                      <p className="mt-1 text-2xl font-semibold text-slate-900">{Number(totalAvailableLeave || 0)}</p>
+                  <div className="mt-2 space-y-2">
+                    <div className="flex items-end justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-600">Casual Leave</p>
+                        <p className="mt-1 text-2xl font-semibold text-slate-900">{casualLeaveBalance}</p>
+                      </div>
+                      <p className="text-xs font-semibold text-slate-500">days</p>
                     </div>
-                    <p className="text-xs font-semibold text-slate-500">days</p>
+                    <div className="flex items-end justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-600">WFH</p>
+                        <p className="mt-1 text-2xl font-semibold text-slate-900">{wfhBalance}</p>
+                      </div>
+                      <p className="text-xs font-semibold text-slate-500">days</p>
+                    </div>
                   </div>
                   <div className="mt-3 grid grid-cols-2 gap-2">
-                    {leaveBalances.map((balance) => {
+                    {leaveBalances
+                      .filter(
+                        (balance) =>
+                          Number(balance.balance ?? 0) > 0 &&
+                          !['Casual Leave', 'Work From Home', 'LOP'].includes(balance.type)
+                      )
+                      .map((balance) => {
                       const active = leaveType && String(leaveType) === String(balance.type);
                       return (
                         <div
@@ -617,6 +688,9 @@ export default function EmployeeRequestsPage() {
                               <span className="text-sm font-semibold text-slate-900">
                                 {req.leaveType ? (req.leaveType === 'Time Off' ? 'Leave' : req.leaveType) : 'Leave'}
                               </span>
+                              {req.halfDay ? (
+                                <span className="text-xs font-semibold text-indigo-600">• Half day</span>
+                              ) : null}
                             </div>
                             <Timeline status={req.status} />
                             <div className="space-y-1 text-sm text-slate-600">

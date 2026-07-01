@@ -1,11 +1,12 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { format, startOfDay } from 'date-fns';
+import { format } from 'date-fns';
 import { Calendar as CalendarIcon } from 'lucide-react';
 import { DayPicker } from 'react-day-picker';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import { getLeaveWfhDateWindow, isDateInLeaveWfhWindow } from '@/lib/utils/leaveRequestDateWindow';
 import {
   nativeCalendarClassNames,
   nativeCalendarComponents,
@@ -22,17 +23,14 @@ export default function SingleDatePicker({
   placeholder = 'mm/dd/yyyy',
 }) {
   const [open, setOpen] = useState(false);
-  const currentYear = new Date().getFullYear();
-  const todayStart = useMemo(() => startOfDay(new Date()), []);
-
-  const isBeforeToday = (date) => date && startOfDay(date) < todayStart;
+  const { min: minDate, max: maxDate, today } = useMemo(() => getLeaveWfhDateWindow(), []);
 
   const handleSelect = (date) => {
     if (!date) {
       onChange?.(undefined);
       return;
     }
-    if (isBeforeToday(date)) return;
+    if (!isDateInLeaveWfhWindow(date)) return;
     onChange?.(date);
   };
 
@@ -81,10 +79,10 @@ export default function SingleDatePicker({
           showOutsideDays
           captionLayout="dropdown"
           navLayout="after"
-          defaultMonth={value || todayStart}
-          startMonth={todayStart}
-          endMonth={new Date(currentYear + 5, 11)}
-          disabled={{ before: todayStart }}
+          defaultMonth={value || today}
+          startMonth={minDate}
+          endMonth={maxDate}
+          disabled={{ before: minDate, after: maxDate }}
           classNames={nativeCalendarClassNames}
           components={nativeCalendarComponents}
         />

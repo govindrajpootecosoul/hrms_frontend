@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AlarmClock, BarChart3, CalendarDays, Clock4, Percent, Send, Timer } from 'lucide-react';
 import { eachDayOfInterval, endOfMonth, format, getDaysInMonth, isWeekend, parse, startOfMonth, subMonths } from 'date-fns';
 import { API_BASE_URL, CHECKIN_STATUS_POLL_MS } from '@/lib/utils/constants';
+import { validateLeaveWfhDateRange, leaveWfhWindowErrorMessage } from '@/lib/utils/leaveRequestDateWindow';
 import { usePageVisible } from '@/lib/hooks/usePageVisible';
 import RequestThread from '@/components/employee-portal/RequestThread';
 import LeaveDateRangePicker from '@/components/employee-portal/LeaveDateRangePicker';
@@ -90,6 +91,39 @@ function GlassCard({ className = '', children, tone = 'light' }) {
       ].join(' ')}
     >
       {children}
+    </div>
+  );
+}
+
+function LeaveBalanceKpiCard({ loading, leaveBalances = [] }) {
+  const balanceByType = leaveBalances.reduce((acc, item) => {
+    acc[item.type] = Number(item.balance ?? 0);
+    return acc;
+  }, {});
+
+  const casualLeaveDays = balanceByType['Casual Leave'] ?? 0;
+  const wfhDays = balanceByType['Work From Home'] ?? 0;
+
+  return (
+    <div className="group rounded-2xl border border-slate-200/70 bg-white px-4 py-3 shadow-[0_4px_12px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:shadow-md">
+      <div className="flex items-center gap-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200/60 bg-indigo-50">
+          <CalendarDays className="h-5 w-5 text-indigo-700" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[11px] font-medium uppercase tracking-wide text-slate-500">Leave balance</div>
+          <div className="text-sm font-semibold tracking-tight text-slate-900">
+            {loading ? (
+              '—'
+            ) : (
+              <span className="tabular-nums">
+                {casualLeaveDays} CL <span className="font-normal text-slate-400">·</span> {wfhDays} WFH
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="shrink-0 text-xs text-slate-500">Available</div>
+      </div>
     </div>
   );
 }
@@ -253,6 +287,22 @@ function baseMinutesFromCheckinStatus({ status, checkInTime, totalMinutes, nowDa
   return baseMinutes;
 }
 
+const formatAttendanceRequestError = (error) => {
+  const raw = String(error || '').trim();
+  if (!raw) return 'Failed to submit request. Please try again.';
+  if (raw.startsWith('Backend error:')) return 'Something went wrong. Please try again.';
+  if (/already applied leave for this date/i.test(raw)) return 'You have already applied leave for this date.';
+  if (/already have a leave request/i.test(raw)) return 'You have already applied leave for this date.';
+  if (/already have a regularization/i.test(raw)) return 'You have already applied regularization for this date.';
+  return raw;
+};
+
+const showRequestErrorAlert = (message) => {
+  if (typeof window !== 'undefined') {
+    window.alert(message);
+  }
+};
+
 export default function EmployeeAttendancePage() {
   return (
     <Suspense fallback={<div className="py-14 text-center text-sm text-slate-600">Loading attendance…</div>}>
@@ -293,7 +343,8 @@ function EmployeeAttendancePageContent() {
   });
   const [timeOffForm, setTimeOffForm] = useState({
     reason: '',
-    leaveType: ''
+    leaveType: '',
+    leaveDuration: 'full',
   });
   const [leaveDateRange, setLeaveDateRange] = useState({ from: undefined, to: undefined });
   const [submitting, setSubmitting] = useState(false);
@@ -440,10 +491,10 @@ function EmployeeAttendancePageContent() {
         setTimeout(() => setSubmitMessage({ type: '', text: '' }), 2500);
         await fetchTeamRequests();
       } else {
-        setSubmitMessage({ type: 'error', text: json?.error || 'Failed to update request' });
+        showRequestErrorAlert(formatAttendanceRequestError(json?.error || 'Failed to update request'));
       }
     } catch {
-      setSubmitMessage({ type: 'error', text: 'Failed to update request' });
+      showRequestErrorAlert('Failed to update request');
     } finally {
       setDecisionBusyId(null);
     }
@@ -523,7 +574,12 @@ function EmployeeAttendancePageContent() {
 
         const res = await fetch(
           `/api/portals/employee-portal/attendance?${params.toString()}`,
-          { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) } }
+          {
+            headers: {
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              ...(company ? { 'x-company': company } : {}),
+            },
+          }
         );
         if (res.ok) {
           const json = await res.json();
@@ -623,7 +679,7 @@ function EmployeeAttendancePageContent() {
     } else if (type === 'on-duty') {
       setOnDutyForm({ date: '', location: '', details: '' });
     } else if (type === 'time-off') {
-      setTimeOffForm({ reason: '', leaveType: '' });
+      setTimeOffForm({ reason: '', leaveType: '', leaveDuration: 'full' });
       setLeaveDateRange({ from: undefined, to: undefined });
     }
   };
@@ -631,7 +687,7 @@ function EmployeeAttendancePageContent() {
   // Handle attendance request submission
   const handleSubmitRequest = async (type) => {
     if (!user?.employeeId) {
-      setSubmitMessage({ type: 'error', text: 'Employee ID not found. Please log in again.' });
+      showRequestErrorAlert('Employee ID not found. Please log in again.');
       return;
     }
 
@@ -646,7 +702,7 @@ function EmployeeAttendancePageContent() {
 
     if (type === 'regularization') {
       if (!regularizationForm.date || !regularizationTime.start || !regularizationTime.end) {
-        setSubmitMessage({ type: 'error', text: 'Please fill in all required fields' });
+        showRequestErrorAlert('Please fill in all required fields');
         return;
       }
       requestData = {
@@ -657,7 +713,15 @@ function EmployeeAttendancePageContent() {
       };
     } else if (type === 'on-duty') {
       if (!onDutyForm.date || !onDutyForm.location) {
-        setSubmitMessage({ type: 'error', text: 'Please fill in all required fields' });
+        showRequestErrorAlert('Please fill in all required fields');
+        return;
+      }
+      const wfhDate = onDutyForm.date
+        ? parse(onDutyForm.date, 'yyyy-MM-dd', new Date())
+        : null;
+      const wfhWindow = validateLeaveWfhDateRange(wfhDate, wfhDate);
+      if (!wfhWindow.ok) {
+        showRequestErrorAlert(wfhWindow.error || leaveWfhWindowErrorMessage());
         return;
       }
       requestData = {
@@ -668,7 +732,17 @@ function EmployeeAttendancePageContent() {
       };
     } else     if (type === 'time-off') {
       if (!leaveDateRange.from || !leaveDateRange.to || !timeOffForm.reason || !timeOffForm.leaveType) {
-        setSubmitMessage({ type: 'error', text: 'Please fill in all required fields including leave type and dates' });
+        showRequestErrorAlert('Please fill in all required fields including leave type and dates');
+        return;
+      }
+      const isHalfDay = timeOffForm.leaveDuration === 'half';
+      if (isHalfDay && format(leaveDateRange.from, 'yyyy-MM-dd') !== format(leaveDateRange.to, 'yyyy-MM-dd')) {
+        showRequestErrorAlert('Half-day leave must be for a single date');
+        return;
+      }
+      const leaveWindow = validateLeaveWfhDateRange(leaveDateRange.from, leaveDateRange.to);
+      if (!leaveWindow.ok) {
+        showRequestErrorAlert(leaveWindow.error || leaveWfhWindowErrorMessage());
         return;
       }
       const dateRange = `${format(leaveDateRange.from, 'yyyy-MM-dd')} to ${format(leaveDateRange.to, 'yyyy-MM-dd')}`;
@@ -677,6 +751,7 @@ function EmployeeAttendancePageContent() {
         dateRange,
         reason: timeOffForm.reason,
         leaveType: timeOffForm.leaveType,
+        halfDay: isHalfDay,
       };
     }
 
@@ -712,11 +787,11 @@ function EmployeeAttendancePageContent() {
         fetchMyAttendanceRequests();
         setTimeout(() => setSubmitMessage({ type: '', text: '' }), 4000);
       } else {
-        setSubmitMessage({ type: 'error', text: json.error || 'Failed to submit request' });
+        showRequestErrorAlert(formatAttendanceRequestError(json.error));
       }
     } catch (err) {
       console.error('Submit request error:', err);
-      setSubmitMessage({ type: 'error', text: 'An error occurred. Please try again.' });
+      showRequestErrorAlert('An error occurred. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -977,13 +1052,13 @@ function EmployeeAttendancePageContent() {
     return Math.round(avg);
   }, [attendance]);
 
-  const leaveBalance = Number(attendanceData?.leaveBalance ?? attendanceData?.quickStats?.leaveBalance ?? 0);
+  const leaveBalances = Array.isArray(attendanceData?.leaveBalances) ? attendanceData.leaveBalances : [];
 
   const handleClockToggle = async () => {
     if (!user?.employeeId) return;
     const isCheckingIn = checkState.status !== 'checked-in';
     if (!isCheckingIn && checkState.source !== 'manual') {
-      setSubmitMessage({ type: 'error', text: 'You are checked in via biometric. Manual clock-out is not available.' });
+      showRequestErrorAlert('You are checked in via biometric. Manual clock-out is not available.');
       setTimeout(() => setSubmitMessage({ type: '', text: '' }), 2500);
       return;
     }
@@ -1003,14 +1078,14 @@ function EmployeeAttendancePageContent() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json?.success) {
-        setSubmitMessage({ type: 'error', text: json?.error || 'Failed to update check-in status' });
+        showRequestErrorAlert(json?.error || 'Failed to update check-in status');
         return;
       }
       // Refresh status quickly.
       setSubmitMessage({ type: 'success', text: checkState.status === 'checked-in' ? 'Checked out successfully.' : 'Checked in successfully.' });
       setTimeout(() => setSubmitMessage({ type: '', text: '' }), 2500);
     } catch (e) {
-      setSubmitMessage({ type: 'error', text: 'Clock action failed. Please try again.' });
+      showRequestErrorAlert('Clock action failed. Please try again.');
     }
   };
 
@@ -1164,15 +1239,30 @@ function EmployeeAttendancePageContent() {
           iconBg="bg-amber-50"
           iconColor="text-amber-700"
         />
-        <KpiStatCard
-          icon={CalendarDays}
-          title="Leave balance"
-          value={Number.isFinite(leaveBalance) ? `${leaveBalance} days` : '—'}
-          badge="Available"
-          iconBg="bg-indigo-50"
-          iconColor="text-indigo-700"
-        />
+        <LeaveBalanceKpiCard loading={loadingData} leaveBalances={leaveBalances} />
       </div>
+
+      {leaveBalances.some(
+        (item) =>
+          Number(item.balance ?? 0) > 0 &&
+          !['Casual Leave', 'Work From Home', 'LOP'].includes(item.type)
+      ) ? (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+          {leaveBalances
+            .filter(
+              (item) =>
+                Number(item.balance ?? 0) > 0 &&
+                !['Casual Leave', 'Work From Home', 'LOP'].includes(item.type)
+            )
+            .map((item) => (
+              <div key={item.type} className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{item.type}</p>
+                <p className="mt-1 text-xl font-semibold text-slate-900 tabular-nums">{Number(item.balance ?? 0)}</p>
+                <p className="text-xs text-slate-500">days</p>
+              </div>
+            ))}
+        </div>
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-[7fr_3fr]">
         {/* Left: History */}
@@ -1490,6 +1580,7 @@ function EmployeeAttendancePageContent() {
                                 {req.leaveType ? (
                                   <span className="text-xs font-semibold text-slate-500">
                                     • {req.leaveType === 'Time Off' ? 'Leave' : req.leaveType}
+                                    {req.halfDay ? ' · Half day' : ''}
                                   </span>
                                 ) : null}
                               </div>
@@ -1618,15 +1709,8 @@ function EmployeeAttendancePageContent() {
               </button>
             )}
 
-            {submitMessage.text ? (
-              <div
-                className={[
-                  'mt-3 rounded-2xl px-3 py-2 text-sm',
-                  submitMessage.type === 'success'
-                    ? 'bg-emerald-500/10 text-emerald-200 ring-1 ring-emerald-500/20'
-                    : 'bg-rose-500/10 text-rose-200 ring-1 ring-rose-500/20',
-                ].join(' ')}
-              >
+            {submitMessage.text && submitMessage.type === 'success' ? (
+              <div className="mt-3 rounded-2xl bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200 ring-1 ring-emerald-500/20">
                 {submitMessage.text}
               </div>
             ) : null}
@@ -1777,12 +1861,15 @@ function EmployeeAttendancePageContent() {
                         <SelectValue placeholder="Select leave type" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="Casual Leave">Casual Leave</SelectItem>
-                        <SelectItem value="Sick Leave">Sick Leave</SelectItem>
-                        <SelectItem value="Earned Leave">Earned Leave</SelectItem>
-                        <SelectItem value="Compensatory Off">Compensatory Off</SelectItem>
-                        <SelectItem value="LOP">LOP (Loss of Pay)</SelectItem>
-                      <SelectItem value="Time Off">Leave</SelectItem>
+                        {(leaveBalances.length
+                          ? leaveBalances.map((b) => b.type)
+                          : ['Casual Leave', 'Sick Leave', 'Earned Leave', 'Work From Home', 'Compensatory Off', 'LOP']
+                        ).map((type) => (
+                          <SelectItem key={type} value={type}>
+                            {type}
+                          </SelectItem>
+                        ))}
+                        <SelectItem value="Time Off">Leave</SelectItem>
                       </SelectContent>
                     </Select>
                     <label htmlFor="leave-type" className="pointer-events-none absolute left-3 top-2 text-[11px] font-semibold text-slate-500">
@@ -1790,11 +1877,40 @@ function EmployeeAttendancePageContent() {
                     </label>
                   </div>
 
-                  <FloatingField id="leave-date-range" label="Date range">
+                  <div className="group relative">
+                    <Select
+                      value={timeOffForm.leaveDuration}
+                      onValueChange={(value) => {
+                        setTimeOffForm({ ...timeOffForm, leaveDuration: value });
+                        if (value === 'half' && leaveDateRange.from) {
+                          setLeaveDateRange({ from: leaveDateRange.from, to: leaveDateRange.from });
+                        }
+                      }}
+                    >
+                      <SelectTrigger id="leave-duration" className="h-12 rounded-2xl border-slate-300 bg-white pt-5 text-slate-900">
+                        <SelectValue placeholder="Duration" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="full">Full day</SelectItem>
+                        <SelectItem value="half">Half day (0.5)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <label htmlFor="leave-duration" className="pointer-events-none absolute left-3 top-2 text-[11px] font-semibold text-slate-500">
+                      Duration
+                    </label>
+                  </div>
+
+                  <FloatingField id="leave-date-range" label={timeOffForm.leaveDuration === 'half' ? 'Date' : 'Date range'}>
                     <LeaveDateRangePicker
                       id="leave-date-range"
                       value={leaveDateRange}
-                      onChange={setLeaveDateRange}
+                      onChange={(range) => {
+                        if (timeOffForm.leaveDuration === 'half' && range?.from) {
+                          setLeaveDateRange({ from: range.from, to: range.from });
+                          return;
+                        }
+                        setLeaveDateRange(range);
+                      }}
                       disabled={submitting}
                     />
                   </FloatingField>

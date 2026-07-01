@@ -16,7 +16,28 @@ const LEAVE_TYPE_OPTIONS = [
   'Earned Leave',
   'Work From Home',
   'Compensatory Off',
+  'Maternity Leave',
   'LOP',
+];
+
+const STANDARD_ALLOCATIONS = {
+  'Casual Leave': 12,
+  'Sick Leave': 0,
+  'Earned Leave': 0,
+  'Work From Home': 15,
+  'Compensatory Off': 0,
+  'Maternity Leave': 182,
+  'LOP': 0,
+};
+
+const BULK_ALLOCATION_FIELDS = [
+  { key: 'Casual Leave', appliesTo: 'all' },
+  { key: 'Sick Leave', appliesTo: 'all' },
+  { key: 'Earned Leave', appliesTo: 'all' },
+  { key: 'Work From Home', appliesTo: 'all' },
+  { key: 'Compensatory Off', appliesTo: 'all' },
+  { key: 'Maternity Leave', appliesTo: 'female' },
+  { key: 'LOP', appliesTo: 'all' },
 ];
 
 const defaultBalances = () => ({
@@ -25,6 +46,7 @@ const defaultBalances = () => ({
   'Earned Leave': 0,
   'Work From Home': 0,
   'Compensatory Off': 0,
+  'Maternity Leave': 0,
   'LOP': 0,
 });
 
@@ -37,6 +59,13 @@ const resolveEmployeeId = (emp) => {
   return fallback && fallback !== 'N/A' ? fallback : '';
 };
 
+const isFemaleEmployee = (gender) => String(gender || '').trim().toLowerCase() === 'female';
+
+const getLeaveTypesForEmployee = (emp) => {
+  if (isFemaleEmployee(emp?.gender)) return LEAVE_TYPE_OPTIONS;
+  return LEAVE_TYPE_OPTIONS.filter((type) => type !== 'Maternity Leave');
+};
+
 export default function AttendanceLeaveBalancePage() {
   const params = useParams();
   const companyId = params?.companyId;
@@ -46,7 +75,6 @@ export default function AttendanceLeaveBalancePage() {
   const [employees, setEmployees] = useState([]);
   const [balancesByEmployeeId, setBalancesByEmployeeId] = useState(new Map());
   const [loading, setLoading] = useState(true);
-
   const [search, setSearch] = useState('');
 
   const [adjustOpen, setAdjustOpen] = useState(false);
@@ -54,7 +82,7 @@ export default function AttendanceLeaveBalancePage() {
   const [adjustEmployee, setAdjustEmployee] = useState(null);
   const [adjustForm, setAdjustForm] = useState({
     leaveType: 'Casual Leave',
-    delta: 0,
+    newBalance: '0',
     reason: '',
   });
 
@@ -62,6 +90,11 @@ export default function AttendanceLeaveBalancePage() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyEmployee, setHistoryEmployee] = useState(null);
   const [historyRows, setHistoryRows] = useState([]);
+
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkLoading, setBulkLoading] = useState(false);
+  const [bulkReason, setBulkReason] = useState('');
+  const [bulkAllocations, setBulkAllocations] = useState({ ...STANDARD_ALLOCATIONS });
 
   const getCompanyName = () => {
     let company = currentCompany?.name;
@@ -79,16 +112,11 @@ export default function AttendanceLeaveBalancePage() {
       const token = localStorage.getItem('auth_token');
       const params = new URLSearchParams();
       if (company) params.append('company', company);
-
       const headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}) };
       if (company) headers['x-company'] = company;
-
-      // Use the existing HRMS employees proxy route (returns normalized employeeId/name/email)
       const res = await fetch(`/api/portals/hrms/employees?${params.toString()}`, { headers });
       const json = await res.json().catch(() => null);
-      if (res.ok && json?.success) {
-        return json.data?.employees || [];
-      }
+      if (res.ok && json?.success) return json.data?.employees || [];
       return [];
     } catch {
       return [];
@@ -100,10 +128,8 @@ export default function AttendanceLeaveBalancePage() {
       const token = localStorage.getItem('auth_token');
       const params = new URLSearchParams();
       if (company) params.append('company', company);
-
       const headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}) };
       if (company) headers['x-company'] = company;
-
       const res = await fetch(`/api/portals/hrms/leave-balances?${params.toString()}`, { headers });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
@@ -148,30 +174,55 @@ export default function AttendanceLeaveBalancePage() {
     });
   }, [employees, search]);
 
+  const adjustEmployeeBalances = useMemo(() => {
+    const employeeId = String(adjustEmployee?.employeeId || '').trim();
+    if (!employeeId) return defaultBalances();
+    return balancesByEmployeeId.get(employeeId) || defaultBalances();
+  }, [adjustEmployee, balancesByEmployeeId]);
+
+  const adjustLeaveTypes = useMemo(() => getLeaveTypesForEmployee(adjustEmployee), [adjustEmployee]);
+
   const openAdjust = (emp) => {
     const employeeId = resolveEmployeeId(emp);
     if (!employeeId) return toast?.error?.('Employee ID not found');
+    const balances = balancesByEmployeeId.get(employeeId) || defaultBalances();
     setAdjustEmployee({ ...emp, employeeId });
-    setAdjustForm({ leaveType: 'Casual Leave', delta: 0, reason: '' });
+    setAdjustForm({
+      leaveType: 'Casual Leave',
+      newBalance: String(balances['Casual Leave'] ?? 0),
+      reason: '',
+    });
     setAdjustOpen(true);
+  };
+
+  const handleAdjustLeaveTypeChange = (leaveType) => {
+    const current = Number(adjustEmployeeBalances[leaveType] ?? 0);
+    setAdjustForm((p) => ({
+      ...p,
+      leaveType,
+      newBalance: String(current),
+    }));
   };
 
   const submitAdjust = async () => {
     const employeeId = String(adjustEmployee?.employeeId || '').trim();
     if (!employeeId) return;
     const leaveType = String(adjustForm.leaveType || '').trim();
-    const delta = Number(adjustForm.delta || 0);
+    const targetBalance = Number(adjustForm.newBalance);
+    const currentBalance = Number(adjustEmployeeBalances[leaveType] ?? 0);
     if (!leaveType) return toast?.error?.('Leave Type is required');
-    if (!Number.isFinite(delta) || delta === 0) return toast?.error?.('Delta must be non-zero');
+    if (!Number.isFinite(targetBalance) || targetBalance < 0) {
+      return toast?.error?.('Balance must be a valid non-negative number');
+    }
+    const delta = Math.trunc(targetBalance) - Math.trunc(currentBalance);
+    if (delta === 0) return toast?.error?.('No change — balance is already at this value');
 
     const company = getCompanyName();
     try {
       setAdjustLoading(true);
       const token = localStorage.getItem('auth_token');
-
       const qs = new URLSearchParams();
       if (company) qs.append('company', company);
-
       const headers = {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -207,10 +258,67 @@ export default function AttendanceLeaveBalancePage() {
     }
   };
 
+  const openBulk = () => {
+    setBulkReason('');
+    setBulkAllocations({ ...STANDARD_ALLOCATIONS });
+    setBulkOpen(true);
+  };
+
+  const submitBulk = async () => {
+    const company = getCompanyName();
+    if (!company) return toast?.error?.('Company not found');
+
+    const allocations = {};
+    for (const { key } of BULK_ALLOCATION_FIELDS) {
+      const val = Number(bulkAllocations[key] ?? 0);
+      if (!Number.isFinite(val) || val < 0) {
+        return toast?.error?.(`${key} must be a valid non-negative number`);
+      }
+      allocations[key] = Math.trunc(val);
+    }
+
+    try {
+      setBulkLoading(true);
+      const token = localStorage.getItem('auth_token');
+      const qs = new URLSearchParams();
+      if (company) qs.append('company', company);
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
+      if (company) headers['x-company'] = company;
+
+      const res = await fetch(
+        `/api/portals/hrms/leave-balances/bulk-adjust${qs.toString() ? `?${qs.toString()}` : ''}`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            mode: 'standard',
+            allocations,
+            reason: bulkReason,
+            performedBy: 'HR Admin',
+          }),
+        }
+      );
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        toast?.success?.(`Standard allocation applied for ${json.data?.employees ?? 'all'} employees`);
+        setBulkOpen(false);
+        await refresh();
+      } else {
+        toast?.error?.(json?.error || 'Failed to apply bulk update');
+      }
+    } catch {
+      toast?.error?.('Failed to apply bulk update');
+    } finally {
+      setBulkLoading(false);
+    }
+  };
+
   const openHistory = async (emp) => {
     const employeeId = resolveEmployeeId(emp);
     if (!employeeId) return toast?.error?.('Employee ID not found');
-
     setHistoryEmployee({ ...emp, employeeId });
     setHistoryRows([]);
     setHistoryOpen(true);
@@ -221,20 +329,15 @@ export default function AttendanceLeaveBalancePage() {
       const token = localStorage.getItem('auth_token');
       const qs = new URLSearchParams();
       if (company) qs.append('company', company);
-
       const headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}) };
       if (company) headers['x-company'] = company;
-
       const res = await fetch(
         `/api/portals/hrms/leave-balances/${encodeURIComponent(employeeId)}/history${qs.toString() ? `?${qs.toString()}` : ''}`,
         { headers }
       );
       const json = await res.json().catch(() => null);
-      if (res.ok && json?.success) {
-        setHistoryRows(json.data?.history || []);
-      } else {
-        setHistoryRows([]);
-      }
+      if (res.ok && json?.success) setHistoryRows(json.data?.history || []);
+      else setHistoryRows([]);
     } catch {
       setHistoryRows([]);
     } finally {
@@ -257,6 +360,9 @@ export default function AttendanceLeaveBalancePage() {
       key: `balance_${t.toLowerCase().replace(/\s+/g, '_')}`,
       title: t,
       render: (value, row) => {
+        if (t === 'Maternity Leave' && !isFemaleEmployee(row?.gender)) {
+          return <div className="text-slate-400 tabular-nums">—</div>;
+        }
         const employeeId = resolveEmployeeId(row);
         const balances = balancesByEmployeeId.get(employeeId) || defaultBalances();
         return <div className="text-slate-900 font-semibold tabular-nums">{Number(balances[t] ?? 0)}</div>;
@@ -268,7 +374,7 @@ export default function AttendanceLeaveBalancePage() {
       render: (value, row) => (
         <div className="flex items-center justify-end gap-2">
           <Button size="sm" className="bg-indigo-600 text-white hover:bg-indigo-700 rounded-xl" onClick={() => openAdjust(row)}>
-            Add / Remove
+            Edit
           </Button>
           <Button
             size="sm"
@@ -292,13 +398,16 @@ export default function AttendanceLeaveBalancePage() {
               Manage employee leave allocations. Changes will reflect on the Employee Portal.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap justify-end">
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search employee..."
               className="w-full sm:w-72"
             />
+            <Button className="bg-indigo-600 text-white hover:bg-indigo-700 rounded-xl" onClick={openBulk}>
+              Bulk Update All
+            </Button>
             <Button className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl" onClick={refresh}>
               Refresh
             </Button>
@@ -310,7 +419,14 @@ export default function AttendanceLeaveBalancePage() {
         {loading ? (
           <div className="text-center py-10 text-slate-600">Loading employees…</div>
         ) : (
-          <Table columns={tableColumns} data={filteredEmployees} pagination={true} currentPage={1} totalPages={Math.ceil((filteredEmployees?.length || 0) / 10)} emptyMessage="No employees found" />
+          <Table
+            columns={tableColumns}
+            data={filteredEmployees}
+            pagination={true}
+            currentPage={1}
+            totalPages={Math.ceil((filteredEmployees?.length || 0) / 10)}
+            emptyMessage="No employees found"
+          />
         )}
       </Card>
 
@@ -322,7 +438,7 @@ export default function AttendanceLeaveBalancePage() {
           setAdjustEmployee(null);
         }}
         title={`Adjust Leave Balance${adjustEmployee?.employeeId ? ` — ${adjustEmployee.employeeId}` : ''}`}
-        size="sm"
+        size="md"
         footer={
           <div className="flex gap-3 w-full justify-end">
             <Button
@@ -343,34 +459,141 @@ export default function AttendanceLeaveBalancePage() {
         }
       >
         <div className="space-y-4">
+          {adjustEmployee ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+              <div className="text-sm font-semibold text-slate-900">
+                {adjustEmployee.name || adjustEmployee.firstName || adjustEmployee.employeeId}
+              </div>
+              <div className="text-xs text-slate-500">{adjustEmployee.employeeId}</div>
+            </div>
+          ) : null}
+
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
+            <p className="text-sm font-medium text-slate-900 mb-3">Current leave balances</p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {adjustLeaveTypes.map((type) => (
+                <div
+                  key={type}
+                  className={`rounded-lg border px-3 py-2 ${
+                    adjustForm.leaveType === type
+                      ? 'border-indigo-300 bg-white shadow-sm'
+                      : 'border-slate-200 bg-white/70'
+                  }`}
+                >
+                  <div className="text-[11px] text-slate-500 leading-tight">{type}</div>
+                  <div className="text-base font-semibold text-slate-900 tabular-nums">
+                    {Number(adjustEmployeeBalances[type] ?? 0)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Leave Type *</label>
             <select
               value={adjustForm.leaveType}
-              onChange={(e) => setAdjustForm((p) => ({ ...p, leaveType: e.target.value }))}
+              onChange={(e) => handleAdjustLeaveTypeChange(e.target.value)}
               className="w-full px-4 py-2 border border-neutral-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all duration-200"
             >
-              {LEAVE_TYPE_OPTIONS.map((t) => (
+              {adjustLeaveTypes.map((t) => (
                 <option key={t} value={t}>
-                  {t}
+                  {t} (current: {Number(adjustEmployeeBalances[t] ?? 0)})
                 </option>
               ))}
             </select>
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Delta (use negative to remove) *</label>
+            <label className="block text-sm font-medium text-slate-700 mb-1">New balance (days) *</label>
             <Input
               type="number"
-              value={adjustForm.delta}
-              onChange={(e) => setAdjustForm((p) => ({ ...p, delta: e.target.value }))}
-              placeholder="e.g. 2 or -1"
+              min="0"
+              value={adjustForm.newBalance}
+              onChange={(e) => setAdjustForm((p) => ({ ...p, newBalance: e.target.value }))}
+              placeholder="Enter updated balance"
             />
+            <p className="text-xs text-slate-500 mt-1">
+              Current: <strong>{Number(adjustEmployeeBalances[adjustForm.leaveType] ?? 0)}</strong> days
+            </p>
           </div>
 
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Reason (optional)</label>
-            <Input value={adjustForm.reason} onChange={(e) => setAdjustForm((p) => ({ ...p, reason: e.target.value }))} placeholder="Reason for adjustment" />
+            <Input
+              value={adjustForm.reason}
+              onChange={(e) => setAdjustForm((p) => ({ ...p, reason: e.target.value }))}
+              placeholder="Reason for adjustment"
+            />
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        isOpen={bulkOpen}
+        onClose={() => {
+          if (bulkLoading) return;
+          setBulkOpen(false);
+        }}
+        title="Bulk Leave Update — All Employees"
+        size="md"
+        footer={
+          <div className="flex gap-3 w-full justify-end">
+            <Button
+              onClick={() => {
+                if (bulkLoading) return;
+                setBulkOpen(false);
+              }}
+              disabled={bulkLoading}
+              className="bg-white border border-neutral-300 text-neutral-700 hover:bg-neutral-50"
+            >
+              Cancel
+            </Button>
+            <Button onClick={submitBulk} disabled={bulkLoading} className="bg-indigo-600 text-white hover:bg-indigo-700">
+              {bulkLoading ? 'Applying…' : 'Apply Standard Allocation'}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 space-y-3">
+            <p className="text-sm font-medium text-slate-900">Annual standard allocation (sets absolute values)</p>
+            <p className="text-xs text-slate-500">
+              Edit leave days below, then apply to all employees. Maternity Leave applies only to female employees.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {BULK_ALLOCATION_FIELDS.map(({ key, appliesTo }) => (
+                <div key={key}>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">
+                    {key} *
+                    {appliesTo === 'female' ? (
+                      <span className="ml-1 text-xs font-normal text-slate-500">(female only)</span>
+                    ) : null}
+                  </label>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={bulkAllocations[key] ?? 0}
+                    onChange={(e) =>
+                      setBulkAllocations((prev) => ({
+                        ...prev,
+                        [key]: e.target.value,
+                      }))
+                    }
+                    placeholder="Days"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Reason (optional)</label>
+            <Input
+              value={bulkReason}
+              onChange={(e) => setBulkReason(e.target.value)}
+              placeholder="Reason for bulk adjustment"
+            />
           </div>
         </div>
       </Modal>
@@ -408,9 +631,7 @@ export default function AttendanceLeaveBalancePage() {
                 <tbody className="divide-y divide-slate-200">
                   {historyRows.slice(0, 200).map((r) => (
                     <tr key={r.id} className="[&>td]:px-4 [&>td]:py-3">
-                      <td className="text-slate-700">
-                        {r.createdAt ? new Date(r.createdAt).toLocaleString() : '—'}
-                      </td>
+                      <td className="text-slate-700">{r.createdAt ? new Date(r.createdAt).toLocaleString() : '—'}</td>
                       <td className="text-slate-900 font-medium">{r.leaveType}</td>
                       <td className="text-right font-semibold tabular-nums text-slate-900">{r.delta}</td>
                       <td className="text-right tabular-nums text-slate-700">{r.previous}</td>
@@ -430,4 +651,3 @@ export default function AttendanceLeaveBalancePage() {
     </div>
   );
 }
-

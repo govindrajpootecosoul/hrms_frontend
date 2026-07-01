@@ -57,6 +57,9 @@ const AttendanceLeaveManagePage = () => {
   const [deletingRow, setDeletingRow] = useState(null);
 
   const [viewMode, setViewMode] = useState('requests'); // 'balance' | 'requests'
+  const [currentPage, setCurrentPage] = useState(1);
+  const [showAllRecords, setShowAllRecords] = useState(false);
+  const PAGE_SIZE = 10;
 
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [addLoading, setAddLoading] = useState(false);
@@ -326,6 +329,11 @@ const AttendanceLeaveManagePage = () => {
   };
 
   useEffect(() => {
+    setCurrentPage(1);
+    setShowAllRecords(false);
+  }, [statusFilter, typeFilter, searchQuery]);
+
+  useEffect(() => {
     fetchLeaveRequests();
     fetchLeaveStats();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -340,6 +348,11 @@ const AttendanceLeaveManagePage = () => {
       request.leaveType.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesStatus && matchesType && matchesSearch;
   });
+
+  const totalPages = Math.max(1, Math.ceil(filteredRequests.length / PAGE_SIZE));
+  const paginatedRequests = showAllRecords
+    ? filteredRequests
+    : filteredRequests.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const formatDate = (dateStr) => {
     if (!dateStr) return '-';
@@ -1132,22 +1145,35 @@ const AttendanceLeaveManagePage = () => {
             ) : (
               <Table
                 columns={tableColumns}
-                data={filteredRequests}
-                pagination={true}
-                currentPage={1}
-                totalPages={Math.ceil(filteredRequests.length / 10)}
+                data={paginatedRequests}
+                pagination={!showAllRecords && filteredRequests.length > PAGE_SIZE}
+                currentPage={currentPage}
+                totalPages={totalPages}
+                onPageChange={setCurrentPage}
                 emptyMessage="No leave requests found"
               />
             )}
 
             {/* Pagination Info */}
             <div className="flex items-center justify-between mt-4 text-sm text-slate-600">
-              <span>Showing latest {Math.min(10, filteredRequests.length)} of {filteredRequests.length} records</span>
+              <span>
+                {showAllRecords
+                  ? `Showing all ${filteredRequests.length} records`
+                  : `Showing ${paginatedRequests.length} of ${filteredRequests.length} records`}
+              </span>
               <Button
                 size="sm"
                 className="bg-transparent border border-neutral-300 text-neutral-700 hover:bg-neutral-50"
+                onClick={() => {
+                  if (showAllRecords) {
+                    setShowAllRecords(false);
+                    setCurrentPage(1);
+                  } else {
+                    setShowAllRecords(true);
+                  }
+                }}
               >
-                View All
+                {showAllRecords ? 'Show Pages' : 'View All'}
               </Button>
             </div>
           </>

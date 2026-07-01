@@ -20,6 +20,34 @@ export async function GET(request) {
 
     const authHeader = request.headers.get('authorization');
 
+    const fetchLeaveBalances = async () => {
+      const params = new URLSearchParams();
+      params.append('employeeId', employeeId);
+      if (company) params.append('company', company);
+
+      try {
+        const res = await fetch(`${API_BASE_URL}/employee/requests?${params.toString()}`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authHeader ? { Authorization: authHeader } : {}),
+            ...(company ? { 'x-company': company } : {}),
+          },
+        });
+        if (!res.ok) return { leaveBalance: 0, leaveBalances: [] };
+        const json = await res.json();
+        const leaveBalances = json?.data?.leaveBalances || [];
+        const leaveBalance = leaveBalances
+          .filter((b) => String(b?.type || '').toLowerCase() !== 'lop')
+          .reduce((sum, b) => sum + (Number.isFinite(Number(b?.balance)) ? Number(b.balance) : 0), 0);
+        return { leaveBalance, leaveBalances };
+      } catch {
+        return { leaveBalance: 0, leaveBalances: [] };
+      }
+    };
+
+    const leaveBalanceData = await fetchLeaveBalances();
+
     const fetchCheckinHistory = async () => {
       const params = new URLSearchParams();
       params.append('employeeId', employeeId);
@@ -319,10 +347,11 @@ export async function GET(request) {
         totalHours7Days: parseFloat(totalHours7Days.toFixed(1)),
         totalHoursThisMonth: parseFloat(totalHoursThisMonth.toFixed(1)),
         totalHoursPreviousMonth: parseFloat(totalHoursPreviousMonth.toFixed(1)),
+        leaveBalance: leaveBalanceData.leaveBalance,
+        leaveBalances: leaveBalanceData.leaveBalances,
       };
     };
 
-    // Prefer machine_attendance_reports via backend (resolves emp_code from logged-in employeeId).
     const machineData = await buildAttendanceFromMachine();
     if (machineData) {
       return NextResponse.json({ success: true, data: machineData });
@@ -368,6 +397,8 @@ export async function GET(request) {
           totalHours7Days: 0,
           totalHoursThisMonth: 0,
           totalHoursPreviousMonth: 0,
+          leaveBalance: leaveBalanceData.leaveBalance,
+          leaveBalances: leaveBalanceData.leaveBalances,
         },
       });
     }
@@ -597,6 +628,8 @@ export async function GET(request) {
         totalHours7Days: parseFloat(totalHours7Days.toFixed(1)),
         totalHoursThisMonth: parseFloat(totalHoursThisMonth.toFixed(1)),
         totalHoursPreviousMonth: parseFloat(totalHoursPreviousMonth.toFixed(1)),
+        leaveBalance: leaveBalanceData.leaveBalance,
+        leaveBalances: leaveBalanceData.leaveBalances,
       },
     });
   } catch (error) {
