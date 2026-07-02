@@ -2,7 +2,7 @@
 
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { LayoutDashboard, FileText, Wallet } from 'lucide-react';
+import { FileText, Wallet } from 'lucide-react';
 
 export default function AttendanceLeaveLayout({ children }) {
   const params = useParams();
@@ -34,26 +34,33 @@ export default function AttendanceLeaveLayout({ children }) {
 
     setCompanyId(validCompanyId);
 
-    // Redirect to overview if on base leave path or undefined path
-    // Only redirect if NOT already on overview or manage page
-    const isOnBasePath = pathname === `/hrms/${validCompanyId}/attendance/leave` || 
-                         pathname === `/hrms/undefined/attendance/leave` ||
-                         (pathname && pathname.endsWith('/attendance/leave') && !pathname.includes('/overview') && !pathname.includes('/manage'));
-    
-    if (isOnBasePath && validCompanyId && validCompanyId !== 'undefined') {
-      router.replace(`/hrms/${validCompanyId}/attendance/leave/overview`);
+    // Redirect base leave path to manage; retire overview route
+    const isOnBasePath =
+      pathname === `/hrms/${validCompanyId}/attendance/leave` ||
+      pathname === `/hrms/undefined/attendance/leave` ||
+      (pathname &&
+        pathname.endsWith('/attendance/leave') &&
+        !pathname.includes('/manage') &&
+        !pathname.includes('/balance'));
+
+    const isOnOverviewPath =
+      pathname && pathname.includes('/attendance/leave/overview');
+
+    if (validCompanyId && validCompanyId !== 'undefined') {
+      if (isOnOverviewPath) {
+        router.replace(`/hrms/${validCompanyId}/attendance/leave/manage`);
+        return;
+      }
+      if (isOnBasePath) {
+        router.replace(`/hrms/${validCompanyId}/attendance/leave/manage`);
+      }
     }
   }, [pathname, params?.companyId, router]);
 
   const tabs = [
-    { 
-      id: 'overview', 
-      label: 'Overview', 
-      icon: <LayoutDashboard className="w-4 h-4" />
-    },
-    { 
-      id: 'manage', 
-      label: 'Leave Manage', 
+    {
+      id: 'manage',
+      label: 'Leave Manage',
       icon: <FileText className="w-4 h-4" />
     },
     {
@@ -65,9 +72,8 @@ export default function AttendanceLeaveLayout({ children }) {
 
   // Determine active tab based on pathname
   const getActiveTab = () => {
-    if (pathname && pathname.includes('/attendance/leave/manage')) return 'manage';
     if (pathname && pathname.includes('/attendance/leave/balance')) return 'balance';
-    return 'overview';
+    return 'manage';
   };
 
   const activeTab = getActiveTab();
@@ -77,12 +83,7 @@ export default function AttendanceLeaveLayout({ children }) {
       console.error('CompanyId is not available');
       return;
     }
-    const basePath = `/hrms/${companyId}/attendance/leave`;
-    if (tabId === 'overview') {
-      router.push(`${basePath}/overview`);
-    } else {
-      router.push(`${basePath}/${tabId}`);
-    }
+    router.push(`/hrms/${companyId}/attendance/leave/${tabId}`);
   };
 
   return (

@@ -76,6 +76,8 @@ export default function AttendanceLeaveBalancePage() {
   const [balancesByEmployeeId, setBalancesByEmployeeId] = useState(new Map());
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const [adjustOpen, setAdjustOpen] = useState(false);
   const [adjustLoading, setAdjustLoading] = useState(false);
@@ -173,6 +175,25 @@ export default function AttendanceLeaveBalancePage() {
       return id.includes(q) || name.includes(q);
     });
   }, [employees, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredEmployees.length / pageSize));
+  const activePage = Math.min(currentPage, totalPages);
+  const paginatedEmployees = filteredEmployees.slice(
+    (activePage - 1) * pageSize,
+    activePage * pageSize
+  );
+  const showingFrom = filteredEmployees.length === 0 ? 0 : (activePage - 1) * pageSize + 1;
+  const showingTo = Math.min(activePage * pageSize, filteredEmployees.length);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, pageSize]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
 
   const adjustEmployeeBalances = useMemo(() => {
     const employeeId = String(adjustEmployee?.employeeId || '').trim();
@@ -419,14 +440,66 @@ export default function AttendanceLeaveBalancePage() {
         {loading ? (
           <div className="text-center py-10 text-slate-600">Loading employees…</div>
         ) : (
-          <Table
-            columns={tableColumns}
-            data={filteredEmployees}
-            pagination={true}
-            currentPage={1}
-            totalPages={Math.ceil((filteredEmployees?.length || 0) / 10)}
-            emptyMessage="No employees found"
-          />
+          <>
+            <Table
+              columns={tableColumns}
+              data={paginatedEmployees}
+              emptyMessage="No employees found"
+            />
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mt-4 text-sm text-slate-600">
+              <span>
+                Showing {showingFrom} - {showingTo} of {filteredEmployees.length} records
+              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-600">Items per page</span>
+                  <select
+                    value={pageSize}
+                    onChange={(e) => setPageSize(Number(e.target.value) || 10)}
+                    className="px-2 py-1 border border-slate-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-300"
+                  >
+                    {[10, 20, 50, 100].map((n) => (
+                      <option key={n} value={n}>{n}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-600">Page</span>
+                  <select
+                    value={activePage}
+                    onChange={(e) => setCurrentPage(Math.min(totalPages, Math.max(1, Number(e.target.value) || 1)))}
+                    className="px-2 py-1 border border-slate-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-300"
+                    disabled={filteredEmployees.length === 0}
+                  >
+                    {Array.from({ length: totalPages }, (_, i) => (
+                      <option key={i + 1} value={i + 1}>
+                        {i + 1} / {totalPages}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <Button
+                  size="sm"
+                  className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl"
+                  disabled={activePage === 1 || filteredEmployees.length === 0}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </Button>
+                <Button
+                  size="sm"
+                  className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl"
+                  disabled={activePage >= totalPages || filteredEmployees.length === 0}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          </>
         )}
       </Card>
 

@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 
 /**
  * Index page for /hrms/[companyId]/attendance/leave
- * Redirects to the Overview tab so the base Leave Management URL never 404s.
+ * Redirects to Leave Manage so the base Leave Management URL never 404s.
  */
 export default function AttendanceLeaveIndexPage() {
   const params = useParams();
@@ -19,7 +19,7 @@ export default function AttendanceLeaveIndexPage() {
       return;
     }
 
-    router.replace(`/hrms/${companyId}/attendance/leave/overview`);
+    router.replace(`/hrms/${companyId}/attendance/leave/manage`);
   }, [companyId, router]);
 
   // Render nothing while redirecting

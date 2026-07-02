@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams } from 'next/navigation';
 import { useCompany } from '@/lib/context/CompanyContext';
 import { useAuth } from '@/lib/context/AuthContext';
 import { useToast } from '@/components/common/Toast';
-import { Users, AlertCircle, CheckCircle2, XCircle, Calendar, Settings, Users as UsersIcon, FileText, Plus, Search, Check, X, Edit, Trash2, Download } from 'lucide-react';
+import { Users, AlertCircle, CheckCircle2, XCircle, Plus, Search, Check, X, Edit, Trash2, Download } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import Card from '@/components/common/Card';
 import Button from '@/components/common/Button';
@@ -25,8 +25,6 @@ const AttendanceLeaveManagePage = () => {
   const [statusFilter, setStatusFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [isTenurePolicyDialogOpen, setIsTenurePolicyDialogOpen] = useState(false);
-
   const [leaveRequests, setLeaveRequests] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -56,10 +54,8 @@ const AttendanceLeaveManagePage = () => {
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deletingRow, setDeletingRow] = useState(null);
 
-  const [viewMode, setViewMode] = useState('requests'); // 'balance' | 'requests'
   const [currentPage, setCurrentPage] = useState(1);
-  const [showAllRecords, setShowAllRecords] = useState(false);
-  const PAGE_SIZE = 10;
+  const [pageSize, setPageSize] = useState(10);
 
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [addLoading, setAddLoading] = useState(false);
@@ -81,12 +77,6 @@ const AttendanceLeaveManagePage = () => {
     'Work From Home',
   ];
 
-  const [policyLoading, setPolicyLoading] = useState(true);
-  const [tenurePolicy, setTenurePolicy] = useState({
-    '0-6months': { casualLeave: 0, sickLeave: 3, earnedLeave: 0, compOff: 0 },
-    '6-12months': { casualLeave: 6, sickLeave: 6, earnedLeave: 0, compOff: 0 },
-    '1year+': { casualLeave: 12, sickLeave: 6, earnedLeave: 10, compOff: 0 },
-  });
   const [showLeaveModal, setShowLeaveModal] = useState(false);
   const [modalFilterType, setModalFilterType] = useState(null);
   const [modalTitle, setModalTitle] = useState('');
@@ -134,39 +124,6 @@ const AttendanceLeaveManagePage = () => {
     };
 
     fetchEmployees();
-  }, [companyId, currentCompany]);
-
-  // Fetch leave policy from backend
-  useEffect(() => {
-    const fetchLeavePolicy = async () => {
-      try {
-        setPolicyLoading(true);
-        const token = localStorage.getItem('auth_token');
-        const company = getCompanyName();
-
-        const params = new URLSearchParams();
-        if (company) params.append('company', company);
-
-        const headers = {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(company ? { 'x-company': company } : {}),
-        };
-
-        const res = await fetch(`/api/hrms-portal/leave-policy?${params.toString()}`, { headers });
-        if (res.ok) {
-          const json = await res.json();
-          if (json.success && json.data) {
-            setTenurePolicy(json.data);
-          }
-        }
-      } catch (err) {
-        console.error('[Attendance Leave Manage] Fetch leave policy error:', err);
-      } finally {
-        setPolicyLoading(false);
-      }
-    };
-
-    fetchLeavePolicy();
   }, [companyId, currentCompany]);
 
   // Fetch leave stats from backend API
@@ -328,31 +285,42 @@ const AttendanceLeaveManagePage = () => {
     }
   };
 
+  const filteredRequests = useMemo(() => {
+    return leaveRequests.filter((request) => {
+      const matchesStatus = statusFilter === 'all' || request.status.toLowerCase() === statusFilter.toLowerCase();
+      const matchesType = typeFilter === 'all' || request.leaveType.toLowerCase().includes(typeFilter.toLowerCase());
+      const matchesSearch =
+        !searchQuery ||
+        request.employeeName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        request.leaveType.toLowerCase().includes(searchQuery.toLowerCase());
+      return matchesStatus && matchesType && matchesSearch;
+    });
+  }, [leaveRequests, statusFilter, typeFilter, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRequests.length / pageSize));
+  const activePage = Math.min(currentPage, totalPages);
+  const paginatedRequests = filteredRequests.slice(
+    (activePage - 1) * pageSize,
+    activePage * pageSize
+  );
+  const showingFrom = filteredRequests.length === 0 ? 0 : (activePage - 1) * pageSize + 1;
+  const showingTo = Math.min(activePage * pageSize, filteredRequests.length);
+
   useEffect(() => {
     setCurrentPage(1);
-    setShowAllRecords(false);
-  }, [statusFilter, typeFilter, searchQuery]);
+  }, [statusFilter, typeFilter, searchQuery, pageSize]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
 
   useEffect(() => {
     fetchLeaveRequests();
     fetchLeaveStats();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusFilter, companyId, currentCompany, employees]);
-
-  // Filter leave requests
-  const filteredRequests = leaveRequests.filter(request => {
-    const matchesStatus = statusFilter === 'all' || request.status.toLowerCase() === statusFilter.toLowerCase();
-    const matchesType = typeFilter === 'all' || request.leaveType.toLowerCase().includes(typeFilter.toLowerCase());
-    const matchesSearch = !searchQuery || 
-      request.employeeName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      request.leaveType.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesStatus && matchesType && matchesSearch;
-  });
-
-  const totalPages = Math.max(1, Math.ceil(filteredRequests.length / PAGE_SIZE));
-  const paginatedRequests = showAllRecords
-    ? filteredRequests
-    : filteredRequests.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const formatDate = (dateStr) => {
     if (!dateStr) return '-';
@@ -969,89 +937,6 @@ const AttendanceLeaveManagePage = () => {
         })}
       </div>
 
-      {/* Tenure-based Leave Policy Section */}
-      <Card className="border border-slate-200/70 rounded-2xl shadow-[0_4px_12px_rgba(0,0,0,0.03)] p-6">
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h2 className="text-xl font-bold text-slate-900">Tenure-based Leave Policy</h2>
-            <p className="text-sm text-slate-600 mt-1">Configure leave entitlements based on employee tenure</p>
-          </div>
-          <Button
-            className="bg-indigo-600 text-white hover:bg-indigo-700 rounded-xl"
-            icon={<Settings className="w-4 h-4" />}
-            onClick={() => setIsTenurePolicyDialogOpen(true)}
-          >
-            Configure Leave Policy
-          </Button>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {policyLoading ? (
-            <div className="col-span-3 text-center py-8 text-slate-600">Loading leave policy...</div>
-          ) : ([
-            {
-              tenure: '0-6 Months',
-              borderColor: 'border-blue-200',
-              bgColor: 'bg-blue-50',
-              iconColor: 'text-blue-600',
-              key: '0-6months',
-              policies: [
-                { type: 'Casual Leave', days: tenurePolicy['0-6months'].casualLeave },
-                { type: 'Sick Leave', days: tenurePolicy['0-6months'].sickLeave },
-                { type: 'Earned Leave', days: tenurePolicy['0-6months'].earnedLeave },
-                { type: 'Compensatory Off', days: tenurePolicy['0-6months'].compOff }
-              ]
-            },
-            {
-              tenure: '6-12 Months',
-              borderColor: 'border-green-200',
-              bgColor: 'bg-green-50',
-              iconColor: 'text-green-600',
-              key: '6-12months',
-              policies: [
-                { type: 'Casual Leave', days: tenurePolicy['6-12months'].casualLeave },
-                { type: 'Sick Leave', days: tenurePolicy['6-12months'].sickLeave },
-                { type: 'Earned Leave', days: tenurePolicy['6-12months'].earnedLeave },
-                { type: 'Compensatory Off', days: tenurePolicy['6-12months'].compOff }
-              ]
-            },
-            {
-              tenure: '1 Year+',
-              borderColor: 'border-purple-200',
-              bgColor: 'bg-purple-50',
-              iconColor: 'text-purple-600',
-              key: '1year+',
-              policies: [
-                { type: 'Casual Leave', days: tenurePolicy['1year+'].casualLeave },
-                { type: 'Sick Leave', days: tenurePolicy['1year+'].sickLeave },
-                { type: 'Earned Leave', days: tenurePolicy['1year+'].earnedLeave },
-                { type: 'Compensatory Off', days: tenurePolicy['1year+'].compOff }
-              ]
-            }
-          ]).map((tenure, index) => (
-            <div
-              key={index}
-              className={`rounded-xl border-2 ${tenure.borderColor} ${tenure.bgColor} p-5`}
-            >
-              <div className="flex items-center gap-3 mb-4">
-                <div className={`p-2 rounded-lg bg-white ${tenure.iconColor}`}>
-                  <Calendar className="w-5 h-5" />
-                </div>
-                <h3 className="text-lg font-semibold text-slate-900">{tenure.tenure}</h3>
-              </div>
-              <div className="space-y-2">
-                {tenure.policies.map((policy, pIndex) => (
-                  <div key={pIndex} className="flex items-center justify-between text-sm">
-                    <span className="text-slate-700">{policy.type}:</span>
-                    <span className="font-semibold text-slate-900">{policy.days} days</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </Card>
-
       {/* Employee Leave Requests Section */}
       <Card className="border border-slate-200/70 rounded-2xl shadow-[0_4px_12px_rgba(0,0,0,0.03)] p-6">
         <div className="flex items-center justify-between mb-6">
@@ -1060,30 +945,6 @@ const AttendanceLeaveManagePage = () => {
             <p className="text-sm text-slate-600 mt-1">Manage and approve leave requests</p>
           </div>
           <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              className={
-                viewMode === 'balance'
-                  ? 'bg-indigo-600 text-white hover:bg-indigo-700 rounded-xl'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl'
-              }
-              icon={<UsersIcon className="w-4 h-4" />}
-              onClick={() => setViewMode('balance')}
-            >
-              Balance
-            </Button>
-            <Button
-              size="sm"
-              className={
-                viewMode === 'requests'
-                  ? 'bg-indigo-600 text-white hover:bg-indigo-700 rounded-xl'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl'
-              }
-              icon={<FileText className="w-4 h-4" />}
-              onClick={() => setViewMode('requests')}
-            >
-              Requests
-            </Button>
             <Button
               size="sm"
               className="bg-indigo-600 text-white hover:bg-indigo-700 rounded-xl"
@@ -1095,14 +956,7 @@ const AttendanceLeaveManagePage = () => {
           </div>
         </div>
 
-        {viewMode === 'balance' ? (
-          <div className="rounded-xl border border-neutral-200 bg-white p-4">
-            <div className="text-sm text-neutral-700">
-              Balance view shows the tenure-based leave policy cards above. Use “Requests” to manage employee leave requests.
-            </div>
-          </div>
-        ) : (
-          <>
+        <>
             {/* Filters */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
               <select
@@ -1146,318 +1000,65 @@ const AttendanceLeaveManagePage = () => {
               <Table
                 columns={tableColumns}
                 data={paginatedRequests}
-                pagination={!showAllRecords && filteredRequests.length > PAGE_SIZE}
-                currentPage={currentPage}
-                totalPages={totalPages}
-                onPageChange={setCurrentPage}
                 emptyMessage="No leave requests found"
               />
             )}
 
-            {/* Pagination Info */}
-            <div className="flex items-center justify-between mt-4 text-sm text-slate-600">
+            {/* Pagination */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mt-4 text-sm text-slate-600">
               <span>
-                {showAllRecords
-                  ? `Showing all ${filteredRequests.length} records`
-                  : `Showing ${paginatedRequests.length} of ${filteredRequests.length} records`}
+                Showing {showingFrom} - {showingTo} of {filteredRequests.length} records
               </span>
-              <Button
-                size="sm"
-                className="bg-transparent border border-neutral-300 text-neutral-700 hover:bg-neutral-50"
-                onClick={() => {
-                  if (showAllRecords) {
-                    setShowAllRecords(false);
-                    setCurrentPage(1);
-                  } else {
-                    setShowAllRecords(true);
-                  }
-                }}
-              >
-                {showAllRecords ? 'Show Pages' : 'View All'}
-              </Button>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-600">Items per page</span>
+                  <select
+                    value={pageSize}
+                    onChange={(e) => setPageSize(Number(e.target.value) || 10)}
+                    className="px-2 py-1 border border-slate-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-300"
+                  >
+                    {[10, 20, 50, 100].map((n) => (
+                      <option key={n} value={n}>{n}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-600">Page</span>
+                  <select
+                    value={activePage}
+                    onChange={(e) => setCurrentPage(Math.min(totalPages, Math.max(1, Number(e.target.value) || 1)))}
+                    className="px-2 py-1 border border-slate-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-300"
+                    disabled={filteredRequests.length === 0}
+                  >
+                    {Array.from({ length: totalPages }, (_, i) => (
+                      <option key={i + 1} value={i + 1}>
+                        {i + 1} / {totalPages}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <Button
+                  size="sm"
+                  className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl"
+                  disabled={activePage === 1 || filteredRequests.length === 0}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </Button>
+                <Button
+                  size="sm"
+                  className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl"
+                  disabled={activePage >= totalPages || filteredRequests.length === 0}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  Next
+                </Button>
+              </div>
             </div>
-          </>
-        )}
+        </>
       </Card>
-
-      {/* Tenure-based Leave Policy Configuration Dialog */}
-      <Modal
-        isOpen={isTenurePolicyDialogOpen}
-        onClose={() => setIsTenurePolicyDialogOpen(false)}
-        title="Configure Tenure-based Leave Policy"
-        size="lg"
-      >
-        <div className="p-6">
-          <p className="text-sm text-slate-600 mb-6">
-            Set leave entitlements for employees based on their tenure in the organization
-          </p>
-          
-          <div className="space-y-6">
-            {/* Header Row - Leave Types */}
-            <div className="grid grid-cols-5 gap-4 pb-2 border-b border-neutral-200">
-              <div className="font-semibold text-slate-900">Tenure</div>
-              <div className="font-semibold text-slate-900 text-center">Casual Leave (days)</div>
-              <div className="font-semibold text-slate-900 text-center">Sick Leave (days)</div>
-              <div className="font-semibold text-slate-900 text-center">Earned Leave (days)</div>
-              <div className="font-semibold text-slate-900 text-center">Compensatory Off (days)</div>
-            </div>
-
-            {/* 0-6 Months */}
-            <div className="p-4 bg-blue-50 rounded-lg border border-blue-200">
-              <div className="grid grid-cols-5 gap-4 items-center">
-                <div className="flex items-center gap-2">
-                  <Calendar className="h-5 w-5 text-blue-600" />
-                  <h3 className="font-semibold text-blue-900">0-6 Months</h3>
-                </div>
-                <div className="flex justify-center">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={tenurePolicy['0-6months'].casualLeave}
-                    onChange={(e) => setTenurePolicy({
-                      ...tenurePolicy,
-                      '0-6months': {
-                        ...tenurePolicy['0-6months'],
-                        casualLeave: parseInt(e.target.value) || 0,
-                      },
-                    })}
-                    className="w-full max-w-[120px]"
-                  />
-                </div>
-                <div className="flex justify-center">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={tenurePolicy['0-6months'].sickLeave}
-                    onChange={(e) => setTenurePolicy({
-                      ...tenurePolicy,
-                      '0-6months': {
-                        ...tenurePolicy['0-6months'],
-                        sickLeave: parseInt(e.target.value) || 0,
-                      },
-                    })}
-                    className="w-full max-w-[120px]"
-                  />
-                </div>
-                <div className="flex justify-center">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={tenurePolicy['0-6months'].earnedLeave}
-                    onChange={(e) => setTenurePolicy({
-                      ...tenurePolicy,
-                      '0-6months': {
-                        ...tenurePolicy['0-6months'],
-                        earnedLeave: parseInt(e.target.value) || 0,
-                      },
-                    })}
-                    className="w-full max-w-[120px]"
-                  />
-                </div>
-                <div className="flex justify-center">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={tenurePolicy['0-6months'].compOff}
-                    onChange={(e) => setTenurePolicy({
-                      ...tenurePolicy,
-                      '0-6months': {
-                        ...tenurePolicy['0-6months'],
-                        compOff: parseInt(e.target.value) || 0,
-                      },
-                    })}
-                    className="w-full max-w-[120px]"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* 6-12 Months */}
-            <div className="p-4 bg-green-50 rounded-lg border border-green-200">
-              <div className="grid grid-cols-5 gap-4 items-center">
-                <div className="flex items-center gap-2">
-                  <Calendar className="h-5 w-5 text-green-600" />
-                  <h3 className="font-semibold text-green-900">6-12 Months</h3>
-                </div>
-                <div className="flex justify-center">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={tenurePolicy['6-12months'].casualLeave}
-                    onChange={(e) => setTenurePolicy({
-                      ...tenurePolicy,
-                      '6-12months': {
-                        ...tenurePolicy['6-12months'],
-                        casualLeave: parseInt(e.target.value) || 0,
-                      },
-                    })}
-                    className="w-full max-w-[120px]"
-                  />
-                </div>
-                <div className="flex justify-center">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={tenurePolicy['6-12months'].sickLeave}
-                    onChange={(e) => setTenurePolicy({
-                      ...tenurePolicy,
-                      '6-12months': {
-                        ...tenurePolicy['6-12months'],
-                        sickLeave: parseInt(e.target.value) || 0,
-                      },
-                    })}
-                    className="w-full max-w-[120px]"
-                  />
-                </div>
-                <div className="flex justify-center">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={tenurePolicy['6-12months'].earnedLeave}
-                    onChange={(e) => setTenurePolicy({
-                      ...tenurePolicy,
-                      '6-12months': {
-                        ...tenurePolicy['6-12months'],
-                        earnedLeave: parseInt(e.target.value) || 0,
-                      },
-                    })}
-                    className="w-full max-w-[120px]"
-                  />
-                </div>
-                <div className="flex justify-center">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={tenurePolicy['6-12months'].compOff}
-                    onChange={(e) => setTenurePolicy({
-                      ...tenurePolicy,
-                      '6-12months': {
-                        ...tenurePolicy['6-12months'],
-                        compOff: parseInt(e.target.value) || 0,
-                      },
-                    })}
-                    className="w-full max-w-[120px]"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* 1 Year+ */}
-            <div className="p-4 bg-purple-50 rounded-lg border border-purple-200">
-              <div className="grid grid-cols-5 gap-4 items-center">
-                <div className="flex items-center gap-2">
-                  <Calendar className="h-5 w-5 text-purple-600" />
-                  <h3 className="font-semibold text-purple-900">1 Year+</h3>
-                </div>
-                <div className="flex justify-center">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={tenurePolicy['1year+'].casualLeave}
-                    onChange={(e) => setTenurePolicy({
-                      ...tenurePolicy,
-                      '1year+': {
-                        ...tenurePolicy['1year+'],
-                        casualLeave: parseInt(e.target.value) || 0,
-                      },
-                    })}
-                    className="w-full max-w-[120px]"
-                  />
-                </div>
-                <div className="flex justify-center">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={tenurePolicy['1year+'].sickLeave}
-                    onChange={(e) => setTenurePolicy({
-                      ...tenurePolicy,
-                      '1year+': {
-                        ...tenurePolicy['1year+'],
-                        sickLeave: parseInt(e.target.value) || 0,
-                      },
-                    })}
-                    className="w-full max-w-[120px]"
-                  />
-                </div>
-                <div className="flex justify-center">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={tenurePolicy['1year+'].earnedLeave}
-                    onChange={(e) => setTenurePolicy({
-                      ...tenurePolicy,
-                      '1year+': {
-                        ...tenurePolicy['1year+'],
-                        earnedLeave: parseInt(e.target.value) || 0,
-                      },
-                    })}
-                    className="w-full max-w-[120px]"
-                  />
-                </div>
-                <div className="flex justify-center">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={tenurePolicy['1year+'].compOff}
-                    onChange={(e) => setTenurePolicy({
-                      ...tenurePolicy,
-                      '1year+': {
-                        ...tenurePolicy['1year+'],
-                        compOff: parseInt(e.target.value) || 0,
-                      },
-                    })}
-                    className="w-full max-w-[120px]"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-end gap-3 p-6 border-t border-neutral-200 bg-slate-50">
-          <Button
-            variant="outline"
-            onClick={() => setIsTenurePolicyDialogOpen(false)}
-            className="bg-white border-neutral-300 text-neutral-700 hover:bg-neutral-50"
-          >
-            Cancel
-          </Button>
-          <Button
-            onClick={async () => {
-              try {
-                const token = localStorage.getItem('auth_token');
-                const company = getCompanyName();
-
-                const headers = {
-                  'Content-Type': 'application/json',
-                  ...(token ? { Authorization: `Bearer ${token}` } : {}),
-                  ...(company ? { 'x-company': company } : {}),
-                };
-
-                const res = await fetch('/api/hrms-portal/leave-policy', {
-                  method: 'PUT',
-                  headers,
-                  body: JSON.stringify({ company, ...tenurePolicy }),
-                });
-
-                const json = await res.json();
-                if (res.ok && json.success) {
-                  toast?.success?.('Tenure-based leave policy updated successfully');
-                  setIsTenurePolicyDialogOpen(false);
-                } else {
-                  toast?.error?.(json.error || 'Failed to update leave policy');
-                }
-              } catch (err) {
-                console.error('[Attendance Leave Manage] Save policy error:', err);
-                toast?.error?.('Failed to update leave policy');
-              }
-            }}
-            className="bg-blue-600 text-white hover:bg-blue-700"
-          >
-            Save Policy
-          </Button>
-        </div>
-      </Modal>
 
       {/* Leave Requests Modal */}
       {showLeaveModal && modalFilterType && (() => {

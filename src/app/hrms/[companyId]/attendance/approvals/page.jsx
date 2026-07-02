@@ -2,15 +2,13 @@
 
 import { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
-import { Clock, Filter, Search, CheckCircle, XCircle } from 'lucide-react';
+import { Clock, Filter, Search, CheckCircle, XCircle, Check, X } from 'lucide-react';
 import { useCompany } from '@/lib/context/CompanyContext';
 import { useAuth } from '@/lib/context/AuthContext';
 import { useToast } from '@/components/common/Toast';
 import Table from '@/components/common/Table';
 import Input from '@/components/common/Input';
 import Select from '@/components/common/Select';
-import Button from '@/components/common/Button';
-import Badge from '@/components/common/Badge';
 import RejectionReasonDialog from '@/components/hrms/RejectionReasonDialog';
 
 const AttendanceApprovalsPage = () => {
@@ -41,6 +39,7 @@ const AttendanceApprovalsPage = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [activeStatCard, setActiveStatCard] = useState('total');
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState({
@@ -64,7 +63,7 @@ const AttendanceApprovalsPage = () => {
       const company = resolveCompany();
       
       const params = new URLSearchParams();
-      params.append('status', statusFilter);
+      params.append('status', 'all');
       params.append('type', typeFilter);
       if (company) {
         params.append('company', company);
@@ -126,7 +125,32 @@ const AttendanceApprovalsPage = () => {
   useEffect(() => {
     fetchRequests();
     fetchStats();
-  }, [statusFilter, typeFilter, companyId, currentCompany]);
+  }, [typeFilter, companyId, currentCompany]);
+
+  const isToday = (dateString) => {
+    if (!dateString) return false;
+    const d = new Date(dateString);
+    const today = new Date();
+    return (
+      d.getDate() === today.getDate() &&
+      d.getMonth() === today.getMonth() &&
+      d.getFullYear() === today.getFullYear()
+    );
+  };
+
+  const handleStatCardClick = (filterKey) => {
+    setActiveStatCard(filterKey);
+    setStatusFilter('all');
+  };
+
+  const handleStatusFilterChange = (value) => {
+    setStatusFilter(value);
+    if (value === 'all') {
+      setActiveStatCard('total');
+    } else {
+      setActiveStatCard(null);
+    }
+  };
 
   const handleApprove = async (requestId) => {
     try {
@@ -212,11 +236,27 @@ const AttendanceApprovalsPage = () => {
     }
   };
 
-  const filteredRequests = requests.filter(request => {
-    const matchesSearch = !searchTerm || 
-      request.employeeId?.toLowerCase().includes(searchTerm.toLowerCase());
-    
-    return matchesSearch;
+  const filteredRequests = requests.filter((request) => {
+    if (searchTerm) {
+      const q = searchTerm.toLowerCase();
+      const matchesSearch =
+        request.employeeId?.toLowerCase().includes(q) ||
+        request.employeeName?.toLowerCase().includes(q) ||
+        request.employeeDepartment?.toLowerCase().includes(q);
+      if (!matchesSearch) return false;
+    }
+
+    if (activeStatCard === 'pending') {
+      if (request.status !== 'pending') return false;
+    } else if (activeStatCard === 'approved-today') {
+      if (request.status !== 'approved' || !isToday(request.approvedAt)) return false;
+    } else if (activeStatCard === 'rejected-today') {
+      if (request.status !== 'rejected' || !isToday(request.rejectedAt)) return false;
+    }
+
+    if (statusFilter !== 'all' && request.status !== statusFilter) return false;
+
+    return true;
   });
 
   const formatDate = (dateString) => {
@@ -231,88 +271,188 @@ const AttendanceApprovalsPage = () => {
 
   const formatRequestType = (type) => {
     const types = {
-      'regularization': 'Attendance Regularization',
-      'on-duty': 'On Duty Request',
-      'time-off': 'Time Off Request'
+      'regularization': 'Regularization',
+      'on-duty': 'On Duty',
+      'time-off': 'Time Off'
     };
     return types[type] || type;
   };
 
+  const parseDateRange = (dateRange) => {
+    if (!dateRange) return null;
+    let parts = String(dateRange).split(' - ');
+    if (parts.length !== 2) parts = String(dateRange).split(' to ');
+    if (parts.length !== 2) return null;
+    const start = new Date(parts[0].trim());
+    const end = new Date(parts[1].trim());
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+    return { start, end };
+  };
+
+  const countWeekdaysInclusive = (start, end) => {
+    let count = 0;
+    const d = new Date(start);
+    d.setHours(0, 0, 0, 0);
+    const endD = new Date(end);
+    endD.setHours(0, 0, 0, 0);
+    while (d.getTime() <= endD.getTime()) {
+      const day = d.getDay();
+      if (day !== 0 && day !== 6) count += 1;
+      d.setDate(d.getDate() + 1);
+    }
+    return count;
+  };
+
+  const getLeaveDurationInfo = (row) => {
+    if (row.type !== 'time-off') return null;
+    if (row.halfDay) {
+      return { days: 0.5, label: 'Half day' };
+    }
+    const range = parseDateRange(row.dateRange);
+    if (!range) return { days: 1, label: 'Full day' };
+    const days = countWeekdaysInclusive(range.start, range.end);
+    return { days: days || 1, label: 'Full day' };
+  };
+
+  const formatDurationDays = (days) => {
+    if (days === 0.5) return '0.5 day';
+    if (days === 1) return '1 day';
+    return `${days} days`;
+  };
+
   const statCards = [
     {
-      key: 'pending-approvals',
-      title: 'Pending approvals',
-      value: stats.pending,
-      icon: Clock,
-      iconBg: 'bg-amber-50',
-      iconColor: 'text-amber-700',
-    },
-    {
-      key: 'approved-today',
-      title: 'Approved today',
-      value: stats.approvedToday,
-      icon: CheckCircle,
-      iconBg: 'bg-emerald-50',
-      iconColor: 'text-emerald-700',
-    },
-    {
-      key: 'rejected-today',
-      title: 'Rejected today',
-      value: stats.rejectedToday,
-      icon: XCircle,
-      iconBg: 'bg-rose-50',
-      iconColor: 'text-rose-700',
-    },
-    {
-      key: 'total-this-month',
+      key: 'total',
+      filterKey: 'total',
       title: 'Total requests',
       value: stats.total,
       icon: Clock,
       iconBg: 'bg-indigo-50',
       iconColor: 'text-indigo-700',
-    }
+      activeRing: 'ring-indigo-400/60 border-indigo-300',
+    },
+    {
+      key: 'pending',
+      filterKey: 'pending',
+      title: 'Pending approvals',
+      value: stats.pending,
+      icon: Clock,
+      iconBg: 'bg-amber-50',
+      iconColor: 'text-amber-700',
+      activeRing: 'ring-amber-400/60 border-amber-300',
+    },
+    {
+      key: 'approved-today',
+      filterKey: 'approved-today',
+      title: 'Approved today',
+      value: stats.approvedToday,
+      icon: CheckCircle,
+      iconBg: 'bg-emerald-50',
+      iconColor: 'text-emerald-700',
+      activeRing: 'ring-emerald-400/60 border-emerald-300',
+      showToday: true,
+    },
+    {
+      key: 'rejected-today',
+      filterKey: 'rejected-today',
+      title: 'Rejected today',
+      value: stats.rejectedToday,
+      icon: XCircle,
+      iconBg: 'bg-rose-50',
+      iconColor: 'text-rose-700',
+      activeRing: 'ring-rose-400/60 border-rose-300',
+      showToday: true,
+    },
   ];
 
   const columns = [
     {
       key: 'employeeId',
-      title: 'Employee ID',
+      title: 'Emp ID',
+      width: '8%',
       render: (value) => (
-        <span className="font-medium text-neutral-900">{value || '-'}</span>
+        <span className="text-xs font-medium text-neutral-900">{value || '-'}</span>
+      )
+    },
+    {
+      key: 'employeeName',
+      title: 'Name',
+      width: '11%',
+      render: (value) => (
+        <span className="text-xs text-neutral-900">{value || '-'}</span>
+      )
+    },
+    {
+      key: 'employeeDepartment',
+      title: 'Department',
+      width: '12%',
+      render: (value) => (
+        <span className="text-xs text-neutral-700">{value || '-'}</span>
       )
     },
     {
       key: 'type',
-      title: 'Request Type',
+      title: 'Type',
+      width: '8%',
       render: (value) => (
-        <span className="text-sm text-neutral-700">{formatRequestType(value)}</span>
+        <span className="text-xs text-neutral-700">{formatRequestType(value)}</span>
       )
+    },
+    {
+      key: 'duration',
+      title: 'Duration',
+      width: '9%',
+      render: (value, row) => {
+        if (row.type !== 'time-off') {
+          return <span className="text-xs text-neutral-400">-</span>;
+        }
+        const info = getLeaveDurationInfo(row);
+        if (!info) return <span className="text-xs text-neutral-400">-</span>;
+        return (
+          <div className="text-xs leading-snug">
+            <div className="font-medium text-neutral-900">{formatDurationDays(info.days)}</div>
+            <span
+              className={`inline-flex mt-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                row.halfDay
+                  ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
+                  : 'bg-slate-50 text-slate-600 border border-slate-200/80'
+              }`}
+            >
+              {info.label}
+            </span>
+          </div>
+        );
+      }
     },
     {
       key: 'details',
       title: 'Details',
+      width: '22%',
       render: (value, row) => {
         if (row.type === 'regularization') {
           return (
-            <div className="text-sm">
-              <div><strong>Date:</strong> {row.date ? formatDate(row.date) : '-'}</div>
-              <div><strong>Time:</strong> {row.timeWindow || '-'}</div>
-              {row.notes && <div className="text-xs text-neutral-500 mt-1">{row.notes}</div>}
+            <div className="text-xs leading-snug">
+              <div className="font-medium text-neutral-900">{row.date ? formatDate(row.date) : '-'}</div>
+              <div className="text-neutral-500">{row.timeWindow || '-'}</div>
+              {row.notes && <div className="text-neutral-500 mt-0.5">{row.notes}</div>}
             </div>
           );
         } else if (row.type === 'on-duty') {
           return (
-            <div className="text-sm">
-              <div><strong>Date:</strong> {row.date ? formatDate(row.date) : '-'}</div>
-              <div><strong>Location:</strong> {row.location || '-'}</div>
-              {row.details && <div className="text-xs text-neutral-500 mt-1">{row.details}</div>}
+            <div className="text-xs leading-snug">
+              <div className="font-medium text-neutral-900">{row.date ? formatDate(row.date) : '-'}</div>
+              <div className="text-neutral-500">{row.location || '-'}</div>
+              {row.details && <div className="text-neutral-500 mt-0.5">{row.details}</div>}
             </div>
           );
         } else if (row.type === 'time-off') {
           return (
-            <div className="text-sm">
-              <div><strong>Date Range:</strong> {row.dateRange || '-'}</div>
-              {row.reason && <div className="text-xs text-neutral-500 mt-1">{row.reason}</div>}
+            <div className="text-xs leading-snug">
+              <div className="font-medium text-neutral-900">{row.dateRange || '-'}</div>
+              {row.leaveType && (
+                <div className="text-neutral-600 mt-0.5">{row.leaveType}</div>
+              )}
+              {row.reason && <div className="text-neutral-500 mt-0.5">{row.reason}</div>}
             </div>
           );
         }
@@ -321,50 +461,75 @@ const AttendanceApprovalsPage = () => {
     },
     {
       key: 'submittedAt',
-      title: 'Submitted Date',
+      title: 'Submitted',
+      width: '9%',
       render: (value) => (
-        <span className="text-sm text-neutral-700">{formatDate(value)}</span>
+        <span className="text-xs text-neutral-700">{formatDate(value)}</span>
       )
     },
     {
       key: 'status',
       title: 'Status',
+      width: '8%',
       render: (value) => {
         const statusConfig = {
-          approved: { variant: 'success', label: 'Approved' },
-          pending: { variant: 'warning', label: 'Pending' },
-          rejected: { variant: 'danger', label: 'Rejected' }
+          approved: 'bg-emerald-50 text-emerald-700 border border-emerald-200/80',
+          pending: 'bg-amber-50 text-amber-700 border border-amber-200/80',
+          rejected: 'bg-rose-50 text-rose-700 border border-rose-200/80',
         };
-        const config = statusConfig[value] || { variant: 'info', label: value };
-        return <Badge size="sm">{config.label}</Badge>;
+        const labels = {
+          approved: 'Approved',
+          pending: 'Pending',
+          rejected: 'Rejected',
+        };
+        return (
+          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${statusConfig[value] || 'bg-slate-50 text-slate-700 border border-slate-200'}`}>
+            {labels[value] || value}
+          </span>
+        );
       }
     },
     {
       key: 'actions',
       title: 'Actions',
+      width: '11%',
+      wrap: false,
       render: (value, row) => (
         row.status === 'pending' ? (
-          <div className="flex items-center space-x-2">
-            <Button
-              size="sm"
+          <div className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
               onClick={() => handleApprove(row.id)}
-              className="bg-green-600 hover:bg-green-700 text-white"
+              title="Approve request"
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200/80 bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700 shadow-sm transition-all hover:border-emerald-300 hover:bg-emerald-100 active:scale-[0.98]"
             >
+              <Check className="h-3 w-3 shrink-0" strokeWidth={2.5} />
               Approve
-            </Button>
-            <Button
-              size="sm"
+            </button>
+            <button
+              type="button"
               onClick={() => openRejectDialog(row.id)}
-              className="bg-red-600 hover:bg-red-700 text-white"
+              title="Reject request"
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-200/80 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700 shadow-sm transition-all hover:border-rose-300 hover:bg-rose-100 active:scale-[0.98]"
             >
+              <X className="h-3 w-3 shrink-0" strokeWidth={2.5} />
               Reject
-            </Button>
+            </button>
           </div>
         ) : (
-          <span className="text-sm text-neutral-500">
-            {row.status === 'approved' && row.approvedAt && `Approved on ${formatDate(row.approvedAt)}`}
-            {row.status === 'rejected' && row.rejectedAt && `Rejected on ${formatDate(row.rejectedAt)}`}
-          </span>
+          <div className={`inline-flex items-center gap-1 text-[11px] leading-snug ${
+            row.status === 'approved' ? 'text-emerald-600' : 'text-rose-600'
+          }`}>
+            {row.status === 'approved' ? (
+              <CheckCircle className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <XCircle className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span>
+              {row.status === 'approved' && row.approvedAt && formatDate(row.approvedAt)}
+              {row.status === 'rejected' && row.rejectedAt && formatDate(row.rejectedAt)}
+            </span>
+          </div>
         )
       )
     }
@@ -385,7 +550,7 @@ const AttendanceApprovalsPage = () => {
   ];
 
   return (
-    <div className="min-h-screen space-y-8">
+    <div className="min-h-screen space-y-6 w-full overflow-x-hidden">
       {/* Page Header */}
       <div className="space-y-2">
         <h1 className="text-2xl lg:text-3xl font-semibold tracking-tight text-neutral-900">
@@ -400,10 +565,17 @@ const AttendanceApprovalsPage = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {statCards.map((c) => {
           const Icon = c.icon;
+          const isActive = activeStatCard === c.filterKey;
           return (
-            <div
+            <button
               key={c.key}
-              className="group bg-white rounded-2xl border border-slate-200/70 shadow-[0_4px_12px_rgba(0,0,0,0.03)] px-4 py-3 transition-all hover:-translate-y-0.5 hover:shadow-md"
+              type="button"
+              onClick={() => handleStatCardClick(c.filterKey)}
+              className={`group w-full text-left bg-white rounded-2xl border shadow-[0_4px_12px_rgba(0,0,0,0.03)] px-4 py-3 transition-all hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                isActive
+                  ? `${c.activeRing} ring-2 shadow-md -translate-y-0.5`
+                  : 'border-slate-200/70'
+              }`}
             >
               <div className="flex items-center gap-3">
                 <div className={`w-10 h-10 ${c.iconBg} rounded-xl border border-slate-200/60 flex items-center justify-center`}>
@@ -413,9 +585,11 @@ const AttendanceApprovalsPage = () => {
                   <div className="text-[11px] font-medium tracking-wide text-slate-500 uppercase truncate">{c.title}</div>
                   <div className="text-xl font-semibold tracking-tight text-slate-900">{c.value}</div>
                 </div>
-                <div className="text-xs text-slate-500">Today</div>
+                {c.showToday && (
+                  <div className="text-xs text-slate-500">Today</div>
+                )}
               </div>
-            </div>
+            </button>
           );
         })}
       </div>
@@ -424,7 +598,7 @@ const AttendanceApprovalsPage = () => {
       <div className="bg-white rounded-2xl border border-slate-200/70 shadow-[0_4px_12px_rgba(0,0,0,0.03)] p-4">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <Input
-          placeholder="Search by Employee ID..."
+          placeholder="Search by ID, name, or department..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           icon={<Search className="w-4 h-4" />}
@@ -440,20 +614,24 @@ const AttendanceApprovalsPage = () => {
         <Select
           options={statusOptions}
           value={statusFilter}
-          onChange={setStatusFilter}
+          onChange={handleStatusFilterChange}
           icon={<Filter className="w-4 h-4" />}
         />
         </div>
       </div>
 
-      {/* Requests Table */}
-      <Table
-        columns={columns}
-        data={filteredRequests}
-        loading={loading}
-        pagination={true}
-        emptyMessage="No attendance requests found."
-      />
+      {/* Requests Table — full viewport width, no horizontal scroll */}
+      <div className="relative left-1/2 -translate-x-1/2 w-screen max-w-[100vw] px-3 sm:px-4 lg:px-6">
+        <Table
+          columns={columns}
+          data={filteredRequests}
+          loading={loading}
+          pagination={true}
+          fitViewport={true}
+          compact={true}
+          emptyMessage="No attendance requests found."
+        />
+      </div>
 
       <RejectionReasonDialog
         open={rejectDialogOpen}

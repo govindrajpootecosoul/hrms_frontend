@@ -18,9 +18,14 @@ const Table = forwardRef(({
   onPageChange,
   scrollable = false,
   maxHeight,
+  fitViewport = false,
+  compact = false,
   className = '',
   ...props
 }, ref) => {
+  const cellPadding = compact ? 'px-2 py-2' : 'px-6 py-4';
+  const headerPadding = compact ? 'px-2 py-2' : 'px-6 py-3';
+  const cellWrapClass = fitViewport ? 'whitespace-normal break-words' : 'whitespace-nowrap';
   const handleRowClick = (row, index) => {
     if (onRowClick) {
       onRowClick(row, index);
@@ -63,20 +68,24 @@ const Table = forwardRef(({
 
   return (
         <div className={`relative overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm ${className}`} {...props}>
-      <div className={`overflow-x-auto relative z-10 ${scrollable ? 'overflow-y-auto' : ''}`} style={scrollableStyle}>
-        <table ref={ref} className="w-full border-collapse">
+      <div
+        className={`relative z-10 ${fitViewport ? 'overflow-x-hidden' : 'overflow-x-auto'} ${scrollable ? 'overflow-y-auto' : ''}`}
+        style={scrollableStyle}
+      >
+        <table ref={ref} className={`w-full border-collapse ${fitViewport ? 'table-fixed' : ''}`}>
               <thead className="bg-neutral-50 border-b border-neutral-200">
             <tr>
               {columns.map((column) => (
                 <th
                   key={column.key}
-                      className="px-6 py-3 text-left text-xs font-medium text-neutral-500 uppercase tracking-wider"
+                  style={column.width ? { width: column.width } : undefined}
+                  className={`${headerPadding} text-left text-xs font-medium text-neutral-500 uppercase tracking-wider ${column.headerClassName || ''}`}
                 >
                   {column.title}
                 </th>
               ))}
               {actions && (
-                    <th className="px-6 py-3 text-right text-xs font-medium text-neutral-500 uppercase tracking-wider">
+                    <th className={`${headerPadding} text-right text-xs font-medium text-neutral-500 uppercase tracking-wider`}>
                   Actions
                 </th>
               )}
@@ -107,13 +116,14 @@ const Table = forwardRef(({
                   {columns.map((column) => (
                     <td
                       key={column.key}
-                      className="px-6 py-4 whitespace-nowrap text-sm text-neutral-900"
+                      style={column.width ? { width: column.width } : undefined}
+                      className={`${cellPadding} ${column.wrap === false ? 'whitespace-nowrap' : cellWrapClass} text-sm text-neutral-900 align-top ${column.className || ''}`}
                     >
                       {column.render ? column.render(row[column.key], row, index) : row[column.key]}
                     </td>
                   ))}
                   {actions && (
-                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium relative z-10">
+                    <td className={`${cellPadding} whitespace-nowrap text-right text-sm font-medium relative z-10 align-top`}>
                       <div className="flex items-center justify-end space-x-2 text-neutral-700">
                         {actions.map((action, actionIndex) => (
                           <button
