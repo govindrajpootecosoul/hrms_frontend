@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams } from 'next/navigation';
 import { Clock, Filter, Search, CheckCircle, XCircle, Check, X } from 'lucide-react';
 import { useCompany } from '@/lib/context/CompanyContext';
@@ -9,6 +9,7 @@ import { useToast } from '@/components/common/Toast';
 import Table from '@/components/common/Table';
 import Input from '@/components/common/Input';
 import Select from '@/components/common/Select';
+import Button from '@/components/common/Button';
 import RejectionReasonDialog from '@/components/hrms/RejectionReasonDialog';
 
 const AttendanceApprovalsPage = () => {
@@ -54,6 +55,8 @@ const AttendanceApprovalsPage = () => {
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectingRequestId, setRejectingRequestId] = useState(null);
   const [rejectLoading, setRejectLoading] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   // Fetch attendance requests
   const fetchRequests = async () => {
@@ -236,28 +239,49 @@ const AttendanceApprovalsPage = () => {
     }
   };
 
-  const filteredRequests = requests.filter((request) => {
-    if (searchTerm) {
-      const q = searchTerm.toLowerCase();
-      const matchesSearch =
-        request.employeeId?.toLowerCase().includes(q) ||
-        request.employeeName?.toLowerCase().includes(q) ||
-        request.employeeDepartment?.toLowerCase().includes(q);
-      if (!matchesSearch) return false;
+  const filteredRequests = useMemo(() => {
+    return requests.filter((request) => {
+      if (searchTerm) {
+        const q = searchTerm.toLowerCase();
+        const matchesSearch =
+          request.employeeId?.toLowerCase().includes(q) ||
+          request.employeeName?.toLowerCase().includes(q) ||
+          request.employeeDepartment?.toLowerCase().includes(q);
+        if (!matchesSearch) return false;
+      }
+
+      if (activeStatCard === 'pending') {
+        if (request.status !== 'pending') return false;
+      } else if (activeStatCard === 'approved-today') {
+        if (request.status !== 'approved' || !isToday(request.approvedAt)) return false;
+      } else if (activeStatCard === 'rejected-today') {
+        if (request.status !== 'rejected' || !isToday(request.rejectedAt)) return false;
+      }
+
+      if (statusFilter !== 'all' && request.status !== statusFilter) return false;
+
+      return true;
+    });
+  }, [requests, searchTerm, activeStatCard, statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRequests.length / pageSize));
+  const activePage = Math.min(currentPage, totalPages);
+  const paginatedRequests = filteredRequests.slice(
+    (activePage - 1) * pageSize,
+    activePage * pageSize
+  );
+  const showingFrom = filteredRequests.length === 0 ? 0 : (activePage - 1) * pageSize + 1;
+  const showingTo = Math.min(activePage * pageSize, filteredRequests.length);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, typeFilter, statusFilter, activeStatCard, pageSize]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
     }
-
-    if (activeStatCard === 'pending') {
-      if (request.status !== 'pending') return false;
-    } else if (activeStatCard === 'approved-today') {
-      if (request.status !== 'approved' || !isToday(request.approvedAt)) return false;
-    } else if (activeStatCard === 'rejected-today') {
-      if (request.status !== 'rejected' || !isToday(request.rejectedAt)) return false;
-    }
-
-    if (statusFilter !== 'all' && request.status !== statusFilter) return false;
-
-    return true;
-  });
+  }, [currentPage, totalPages]);
 
   const formatDate = (dateString) => {
     if (!dateString) return '-';
@@ -624,13 +648,65 @@ const AttendanceApprovalsPage = () => {
       <div className="relative left-1/2 -translate-x-1/2 w-screen max-w-[100vw] px-3 sm:px-4 lg:px-6">
         <Table
           columns={columns}
-          data={filteredRequests}
+          data={paginatedRequests}
           loading={loading}
-          pagination={true}
           fitViewport={true}
           compact={true}
           emptyMessage="No attendance requests found."
         />
+
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mt-4 text-sm text-slate-600">
+          <span>
+            Showing {showingFrom} - {showingTo} of {filteredRequests.length} records
+          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-slate-600">Items per page</span>
+              <select
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value) || 10)}
+                className="px-2 py-1 border border-slate-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-300"
+              >
+                {[10, 20, 50, 100].map((n) => (
+                  <option key={n} value={n}>{n}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-slate-600">Page</span>
+              <select
+                value={activePage}
+                onChange={(e) => setCurrentPage(Math.min(totalPages, Math.max(1, Number(e.target.value) || 1)))}
+                className="px-2 py-1 border border-slate-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-300"
+                disabled={filteredRequests.length === 0}
+              >
+                {Array.from({ length: totalPages }, (_, i) => (
+                  <option key={i + 1} value={i + 1}>
+                    {i + 1} / {totalPages}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <Button
+              size="sm"
+              className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl"
+              disabled={activePage === 1 || filteredRequests.length === 0}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            >
+              Previous
+            </Button>
+            <Button
+              size="sm"
+              className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl"
+              disabled={activePage >= totalPages || filteredRequests.length === 0}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+            >
+              Next
+            </Button>
+          </div>
+        </div>
       </div>
 
       <RejectionReasonDialog

@@ -25,6 +25,7 @@ const AttendanceLeaveManagePage = () => {
   const [statusFilter, setStatusFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeKpiFilter, setActiveKpiFilter] = useState('all');
   const [leaveRequests, setLeaveRequests] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -285,8 +286,117 @@ const AttendanceLeaveManagePage = () => {
     }
   };
 
+  const isApprovedThisMonth = (req, currentMonth, currentYear) => {
+    const status = req.status || '';
+    if (status.toLowerCase() !== 'approved') return false;
+
+    if (req.approvedAt) {
+      try {
+        const approvedDate = req.approvedAt instanceof Date ? req.approvedAt : new Date(req.approvedAt);
+        if (!isNaN(approvedDate.getTime())) {
+          return approvedDate.getMonth() === currentMonth && approvedDate.getFullYear() === currentYear;
+        }
+      } catch (e) {}
+    }
+
+    if (req.from) {
+      try {
+        const fromDate = new Date(req.from);
+        if (!isNaN(fromDate.getTime())) {
+          return fromDate.getMonth() === currentMonth && fromDate.getFullYear() === currentYear;
+        }
+      } catch (e) {}
+    }
+
+    if (req.dateRange) {
+      try {
+        const parts = req.dateRange.split(' - ');
+        if (parts.length > 0) {
+          const checkDate = new Date(parts[0].trim());
+          if (!isNaN(checkDate.getTime())) {
+            return checkDate.getMonth() === currentMonth && checkDate.getFullYear() === currentYear;
+          }
+        }
+      } catch (e) {}
+    }
+
+    return false;
+  };
+
+  const isRejectedThisMonth = (req, currentMonth, currentYear) => {
+    const status = req.status || '';
+    if (status.toLowerCase() !== 'rejected') return false;
+
+    if (req.rejectedAt) {
+      try {
+        const rejectedDate = req.rejectedAt instanceof Date ? req.rejectedAt : new Date(req.rejectedAt);
+        if (!isNaN(rejectedDate.getTime())) {
+          return rejectedDate.getMonth() === currentMonth && rejectedDate.getFullYear() === currentYear;
+        }
+      } catch (e) {}
+    }
+
+    if (req.from) {
+      try {
+        const fromDate = new Date(req.from);
+        if (!isNaN(fromDate.getTime())) {
+          return fromDate.getMonth() === currentMonth && fromDate.getFullYear() === currentYear;
+        }
+      } catch (e) {}
+    }
+
+    return false;
+  };
+
+  const getFilteredLeaveRequests = (filterType) => {
+    if (!filterType || filterType === 'all' || !leaveRequests || leaveRequests.length === 0) {
+      return leaveRequests;
+    }
+
+    const now = new Date();
+    const currentMonth = now.getMonth();
+    const currentYear = now.getFullYear();
+
+    switch (filterType) {
+      case 'total-on-leave':
+        return leaveRequests.filter((req) =>
+          req.status === 'Approved' &&
+          req.from &&
+          req.to &&
+          new Date(req.from) <= now &&
+          new Date(req.to) >= now
+        );
+
+      case 'leave-for-approval':
+        return leaveRequests.filter((req) => {
+          const status = req.status || '';
+          return status.toLowerCase() === 'pending';
+        });
+
+      case 'approved-this-month': {
+        const approved = leaveRequests.filter((req) => isApprovedThisMonth(req, currentMonth, currentYear));
+        if (approved.length === 0) {
+          const allApproved = leaveRequests.filter((req) => {
+            const status = req.status || '';
+            return status.toLowerCase() === 'approved';
+          });
+          if (allApproved.length > 0) {
+            return allApproved;
+          }
+        }
+        return approved;
+      }
+
+      case 'rejected-this-month':
+        return leaveRequests.filter((req) => isRejectedThisMonth(req, currentMonth, currentYear));
+
+      default:
+        return leaveRequests;
+    }
+  };
+
   const filteredRequests = useMemo(() => {
-    return leaveRequests.filter((request) => {
+    const dropdownFiltered = leaveRequests.filter((request) => {
       const matchesStatus = statusFilter === 'all' || request.status.toLowerCase() === statusFilter.toLowerCase();
       const matchesType = typeFilter === 'all' || request.leaveType.toLowerCase().includes(typeFilter.toLowerCase());
       const matchesSearch =
@@ -295,7 +405,12 @@ const AttendanceLeaveManagePage = () => {
         request.leaveType.toLowerCase().includes(searchQuery.toLowerCase());
       return matchesStatus && matchesType && matchesSearch;
     });
-  }, [leaveRequests, statusFilter, typeFilter, searchQuery]);
+
+    if (activeKpiFilter === 'all') return dropdownFiltered;
+
+    const kpiIds = new Set(getFilteredLeaveRequests(activeKpiFilter).map((r) => r.id));
+    return dropdownFiltered.filter((r) => kpiIds.has(r.id));
+  }, [leaveRequests, statusFilter, typeFilter, searchQuery, activeKpiFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRequests.length / pageSize));
   const activePage = Math.min(currentPage, totalPages);
@@ -308,7 +423,7 @@ const AttendanceLeaveManagePage = () => {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [statusFilter, typeFilter, searchQuery, pageSize]);
+  }, [statusFilter, typeFilter, searchQuery, pageSize, activeKpiFilter]);
 
   useEffect(() => {
     if (currentPage > totalPages) {
@@ -339,121 +454,16 @@ const AttendanceLeaveManagePage = () => {
     return statusMap[status] || 'bg-gray-100 text-gray-800 border-gray-200';
   };
 
-  // Helper function to check if a request is approved this month
-  const isApprovedThisMonth = (req, currentMonth, currentYear) => {
-    const status = req.status || '';
-    if (status.toLowerCase() !== 'approved') return false;
-    
-    if (req.approvedAt) {
-      try {
-        const approvedDate = req.approvedAt instanceof Date ? req.approvedAt : new Date(req.approvedAt);
-        if (!isNaN(approvedDate.getTime())) {
-          return approvedDate.getMonth() === currentMonth && approvedDate.getFullYear() === currentYear;
-        }
-      } catch (e) {}
-    }
-    
-    if (req.from) {
-      try {
-        const fromDate = new Date(req.from);
-        if (!isNaN(fromDate.getTime())) {
-          return fromDate.getMonth() === currentMonth && fromDate.getFullYear() === currentYear;
-        }
-      } catch (e) {}
-    }
-    
-    if (req.dateRange) {
-      try {
-        const parts = req.dateRange.split(' - ');
-        if (parts.length > 0) {
-          const checkDate = new Date(parts[0].trim());
-          if (!isNaN(checkDate.getTime())) {
-            return checkDate.getMonth() === currentMonth && checkDate.getFullYear() === currentYear;
-          }
-        }
-      } catch (e) {}
-    }
-    
-    return false;
+  const handleKpiCardClick = (filterKey) => {
+    setActiveKpiFilter((prev) => (prev === filterKey ? 'all' : filterKey));
+    setStatusFilter('all');
   };
 
-  // Helper function to check if a request is rejected this month
-  const isRejectedThisMonth = (req, currentMonth, currentYear) => {
-    const status = req.status || '';
-    if (status.toLowerCase() !== 'rejected') return false;
-    
-    if (req.rejectedAt) {
-      try {
-        const rejectedDate = req.rejectedAt instanceof Date ? req.rejectedAt : new Date(req.rejectedAt);
-        if (!isNaN(rejectedDate.getTime())) {
-          return rejectedDate.getMonth() === currentMonth && rejectedDate.getFullYear() === currentYear;
-        }
-      } catch (e) {}
+  const handleStatusFilterChange = (value) => {
+    setStatusFilter(value);
+    if (value === 'all') {
+      setActiveKpiFilter('all');
     }
-    
-    if (req.from) {
-      try {
-        const fromDate = new Date(req.from);
-        if (!isNaN(fromDate.getTime())) {
-          return fromDate.getMonth() === currentMonth && fromDate.getFullYear() === currentYear;
-        }
-      } catch (e) {}
-    }
-    
-    return false;
-  };
-
-  // Get filtered leave requests based on card type
-  const getFilteredLeaveRequests = (filterType) => {
-    if (!filterType || !leaveRequests || leaveRequests.length === 0) {
-      return [];
-    }
-    
-    const now = new Date();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
-
-    switch (filterType) {
-      case 'total-on-leave':
-        return leaveRequests.filter(req => 
-          req.status === 'Approved' && 
-          req.from && req.to &&
-          new Date(req.from) <= now && new Date(req.to) >= now
-        );
-      
-      case 'leave-for-approval':
-        return leaveRequests.filter(req => {
-          const status = req.status || '';
-          return status.toLowerCase() === 'pending';
-        });
-      
-      case 'approved-this-month':
-        const approved = leaveRequests.filter(req => isApprovedThisMonth(req, currentMonth, currentYear));
-        if (approved.length === 0) {
-          const allApproved = leaveRequests.filter(req => {
-            const status = req.status || '';
-            return status.toLowerCase() === 'approved';
-          });
-          if (allApproved.length > 0) {
-            return allApproved;
-          }
-        }
-        return approved;
-      
-      case 'rejected-this-month':
-        return leaveRequests.filter(req => isRejectedThisMonth(req, currentMonth, currentYear));
-      
-      default:
-        return [];
-    }
-  };
-
-  // Handle card click
-  const handleCardClick = (filterType, title) => {
-    console.log('[Attendance Leave Manage] Card clicked:', filterType, title);
-    setModalFilterType(filterType);
-    setModalTitle(title);
-    setShowLeaveModal(true);
   };
 
   // Export to Excel
@@ -860,66 +870,54 @@ const AttendanceLeaveManagePage = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {[
           {
+            filterKey: 'total-on-leave',
             title: 'Total on leave',
             value: leaveStats.totalOnLeave,
             icon: Users,
             iconBg: 'bg-slate-50',
             iconColor: 'text-slate-700',
+            activeRing: 'ring-slate-400/60 border-slate-300',
           },
           {
+            filterKey: 'leave-for-approval',
             title: 'Leave for approval',
             value: leaveStats.leaveForApproval,
             icon: AlertCircle,
             iconBg: 'bg-amber-50',
             iconColor: 'text-amber-700',
+            activeRing: 'ring-amber-400/60 border-amber-300',
           },
           {
+            filterKey: 'approved-this-month',
             title: 'Approved this month',
             value: leaveStats.approvedThisMonth,
             icon: CheckCircle2,
             iconBg: 'bg-emerald-50',
             iconColor: 'text-emerald-700',
+            activeRing: 'ring-emerald-400/60 border-emerald-300',
           },
           {
+            filterKey: 'rejected-this-month',
             title: 'Rejected this month',
             value: leaveStats.rejectedThisMonth,
             icon: XCircle,
             iconBg: 'bg-rose-50',
             iconColor: 'text-rose-700',
+            activeRing: 'ring-rose-400/60 border-rose-300',
           },
-        ].map((kpi, index) => {
+        ].map((kpi) => {
           const Icon = kpi.icon;
-          const filterTypeMap = {
-            'Total On Leave': 'total-on-leave',
-            'Leave For Approval': 'leave-for-approval',
-            'Approved This Month': 'approved-this-month',
-            'Rejected This Month': 'rejected-this-month'
-          };
-          const filterType = filterTypeMap[kpi.title];
-          
+          const isActive = activeKpiFilter === kpi.filterKey;
+
           return (
-            <div
-              key={index}
-              onClick={(e) => {
-                console.log('[Attendance Leave Manage] Card clicked:', kpi.title, filterType);
-                e.preventDefault();
-                e.stopPropagation();
-                if (filterType) {
-                  handleCardClick(filterType, kpi.title);
-                }
-              }}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  if (filterType) {
-                    handleCardClick(filterType, kpi.title);
-                  }
-                }
-              }}
-              className={`group bg-white rounded-2xl border border-slate-200/70 shadow-[0_4px_12px_rgba(0,0,0,0.03)] px-4 py-3 transition-all hover:-translate-y-0.5 hover:shadow-md ${
-                filterType ? 'cursor-pointer' : 'cursor-default'
+            <button
+              key={kpi.filterKey}
+              type="button"
+              onClick={() => handleKpiCardClick(kpi.filterKey)}
+              className={`group w-full text-left bg-white rounded-2xl border shadow-[0_4px_12px_rgba(0,0,0,0.03)] px-4 py-3 transition-all hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                isActive
+                  ? `${kpi.activeRing} ring-2 shadow-md -translate-y-0.5`
+                  : 'border-slate-200/70'
               }`}
             >
               <div className="flex items-center gap-3">
@@ -930,9 +928,8 @@ const AttendanceLeaveManagePage = () => {
                   <div className="text-[11px] font-medium tracking-wide text-slate-500 uppercase truncate">{kpi.title}</div>
                   <div className="text-xl font-semibold tracking-tight text-slate-900">{kpi.value}</div>
                 </div>
-                <div className="text-xs text-slate-500">Today</div>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>
@@ -961,7 +958,7 @@ const AttendanceLeaveManagePage = () => {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
               <select
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => handleStatusFilterChange(e.target.value)}
                 className="h-10 px-3 border border-slate-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-300 transition-all duration-200"
               >
                 <option value="all">All Status</option>
