@@ -132,7 +132,7 @@ const EmployeePortalHome = () => {
   const [leaveSubmitting, setLeaveSubmitting] = useState(false);
   const [leaveMessage, setLeaveMessage] = useState(null); // { type: 'success'|'error', text: string }
   const [leaveForm, setLeaveForm] = useState({
-    leaveType: 'Casual Leave',
+    leaveType: 'Leave',
     from: getTodayKey(),
     to: getTodayKey(),
     reason: '',
@@ -855,9 +855,9 @@ const EmployeePortalHome = () => {
                     onChange={(e) => setLeaveForm((p) => ({ ...p, leaveType: e.target.value }))}
                     className="mt-2 h-11 w-full rounded-2xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-slate-400"
                   >
-                    {['Casual Leave', 'Sick Leave', 'Earned Leave', 'Compensatory Off', 'LOP', 'Time Off'].map((t) => (
+                    {['Leave', 'Work From Home'].map((t) => (
                       <option key={t} value={t}>
-                        {t === 'Time Off' ? 'Leave' : t}
+                        {t}
                       </option>
                     ))}
                   </select>

@@ -69,14 +69,7 @@ const AttendanceLeaveManagePage = () => {
     reason: '',
   });
 
-  const LEAVE_TYPE_OPTIONS = [
-    'Casual Leave',
-    'Sick Leave',
-    'Earned Leave',
-    'LOP',
-    'Compensatory Off',
-    'Work From Home',
-  ];
+  const LEAVE_TYPE_OPTIONS = ['Leave', 'Work From Home'];
 
   const [showLeaveModal, setShowLeaveModal] = useState(false);
   const [modalFilterType, setModalFilterType] = useState(null);
@@ -972,11 +965,8 @@ const AttendanceLeaveManagePage = () => {
                 className="h-10 px-3 border border-slate-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-300 transition-all duration-200"
               >
                 <option value="all">All Types</option>
-                <option value="casual leave">Casual Leave</option>
-                <option value="sick leave">Sick Leave</option>
-                <option value="earned leave">Earned Leave</option>
-                <option value="lop">LOP</option>
-                <option value="compensatory off">Compensatory Off</option>
+                <option value="leave">Leave</option>
+                <option value="work from home">Work From Home</option>
               </select>
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-slate-400" />

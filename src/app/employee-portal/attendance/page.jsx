@@ -13,11 +13,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AlarmClock, BarChart3, CalendarDays, Clock4, Percent, Send, Timer } from 'lucide-react';
 import { eachDayOfInterval, endOfMonth, format, getDaysInMonth, isWeekend, parse, startOfMonth, subMonths } from 'date-fns';
 import { API_BASE_URL, CHECKIN_STATUS_POLL_MS } from '@/lib/utils/constants';
-import { validateLeaveWfhDateRange, leaveWfhWindowErrorMessage } from '@/lib/utils/leaveRequestDateWindow';
+import { validateLeaveWfhDateRange, leaveWfhWindowErrorMessage, LEAVE_TYPE_OPTIONS, formatLeaveTypeLabel } from '@/lib/utils/leaveRequestDateWindow';
 import { usePageVisible } from '@/lib/hooks/usePageVisible';
 import RequestThread from '@/components/employee-portal/RequestThread';
 import LeaveDateRangePicker from '@/components/employee-portal/LeaveDateRangePicker';
-import SingleDatePicker from '@/components/employee-portal/SingleDatePicker';
 
 const legendMeta = [
   { key: 'present', label: 'Present', dot: 'bg-emerald-500' },
@@ -336,11 +335,6 @@ function EmployeeAttendancePageContent() {
     notes: ''
   });
   const [regularizationTime, setRegularizationTime] = useState({ start: '', end: '' });
-  const [onDutyForm, setOnDutyForm] = useState({
-    date: '',
-    location: '',
-    details: ''
-  });
   const [timeOffForm, setTimeOffForm] = useState({
     reason: '',
     leaveType: '',
@@ -676,8 +670,6 @@ function EmployeeAttendancePageContent() {
     if (type === 'regularization') {
       setRegularizationForm({ date: '', timeWindow: '', notes: '' });
       setRegularizationTime({ start: '', end: '' });
-    } else if (type === 'on-duty') {
-      setOnDutyForm({ date: '', location: '', details: '' });
     } else if (type === 'time-off') {
       setTimeOffForm({ reason: '', leaveType: '', leaveDuration: 'full' });
       setLeaveDateRange({ from: undefined, to: undefined });
@@ -711,26 +703,7 @@ function EmployeeAttendancePageContent() {
         timeWindow: regularizationForm.timeWindow,
         notes: regularizationForm.notes,
       };
-    } else if (type === 'on-duty') {
-      if (!onDutyForm.date || !onDutyForm.location) {
-        showRequestErrorAlert('Please fill in all required fields');
-        return;
-      }
-      const wfhDate = onDutyForm.date
-        ? parse(onDutyForm.date, 'yyyy-MM-dd', new Date())
-        : null;
-      const wfhWindow = validateLeaveWfhDateRange(wfhDate, wfhDate);
-      if (!wfhWindow.ok) {
-        showRequestErrorAlert(wfhWindow.error || leaveWfhWindowErrorMessage());
-        return;
-      }
-      requestData = {
-        ...requestData,
-        date: onDutyForm.date,
-        location: onDutyForm.location,
-        details: onDutyForm.details,
-      };
-    } else     if (type === 'time-off') {
+    } else if (type === 'time-off') {
       if (!leaveDateRange.from || !leaveDateRange.to || !timeOffForm.reason || !timeOffForm.leaveType) {
         showRequestErrorAlert('Please fill in all required fields including leave type and dates');
         return;
@@ -1161,6 +1134,12 @@ function EmployeeAttendancePageContent() {
   const filteredMyRequests = useMemo(() => {
     const tab = String(myRequestsTab || 'all');
     if (tab === 'all') return myRequests;
+    if (tab === 'time-off') {
+      return myRequests.filter((r) => {
+        const t = String(r.type || '').toLowerCase();
+        return t === 'time-off' || t === 'on-duty';
+      });
+    }
     return myRequests.filter((r) => String(r.type || '').toLowerCase() === tab);
   }, [myRequests, myRequestsTab]);
 
@@ -1421,7 +1400,7 @@ function EmployeeAttendancePageContent() {
                                   </div>
                                   <div className="mt-1 text-sm text-slate-700">
                                     <span className="text-slate-500">Type:</span>{' '}
-                                    {req.leaveType ? (req.leaveType === 'Time Off' ? 'Leave' : req.leaveType) : 'Leave'}
+                                    {formatLeaveTypeLabel(req.leaveType)}
                                   </div>
                                   <div className="mt-1 text-sm text-slate-700">
                                     <span className="text-slate-500">Date range:</span> {req.dateRange || '—'}
@@ -1502,7 +1481,7 @@ function EmployeeAttendancePageContent() {
               <TabsContent value="mine" className="mt-5 space-y-4 outline-none">
                 <div className="flex flex-col gap-2 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
                   <p className="text-sm text-slate-600">
-                    All history: regularization, WFH, and leave.
+                    All history: regularization and leave.
                   </p>
                   <Button
                     type="button"
@@ -1520,7 +1499,6 @@ function EmployeeAttendancePageContent() {
                   {[
                     { id: 'all', label: 'All' },
                     { id: 'regularization', label: 'Regularization' },
-                    { id: 'on-duty', label: 'WFH' },
                     { id: 'time-off', label: 'Leave' },
                   ].map((t) => (
                     <button
@@ -1579,7 +1557,7 @@ function EmployeeAttendancePageContent() {
                                 <span className="text-sm font-semibold text-slate-900">{typeLabel}</span>
                                 {req.leaveType ? (
                                   <span className="text-xs font-semibold text-slate-500">
-                                    • {req.leaveType === 'Time Off' ? 'Leave' : req.leaveType}
+                                    • {formatLeaveTypeLabel(req.leaveType)}
                                     {req.halfDay ? ' · Half day' : ''}
                                   </span>
                                 ) : null}
@@ -1720,7 +1698,7 @@ function EmployeeAttendancePageContent() {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-slate-900">Attendance requests</p>
-                <p className="text-sm text-slate-500">Regularization, WFH, leave.</p>
+                <p className="text-sm text-slate-500">Regularization and leave.</p>
               </div>
               <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-slate-700">
                 <BarChart3 className="h-5 w-5" />
@@ -1729,18 +1707,12 @@ function EmployeeAttendancePageContent() {
 
             <div className="mt-4">
               <Tabs value={requestTab} onValueChange={(val) => setRequestTab(val)} className="space-y-4">
-                <TabsList className="grid grid-cols-3 rounded-2xl border border-slate-200 bg-slate-50 p-1">
+                <TabsList className="grid grid-cols-2 rounded-2xl border border-slate-200 bg-slate-50 p-1">
                   <TabsTrigger
                     value="regularization"
                     className="rounded-xl bg-white text-slate-700 hover:bg-white/90 data-[state=active]:bg-slate-900 data-[state=active]:text-white data-[state=active]:shadow-sm"
                   >
                     Reg.
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value="on-duty"
-                    className="rounded-xl bg-white text-slate-700 hover:bg-white/90 data-[state=active]:bg-slate-900 data-[state=active]:text-white data-[state=active]:shadow-sm"
-                  >
-                    WFH
                   </TabsTrigger>
                   <TabsTrigger
                     value="time-off"
@@ -1806,54 +1778,6 @@ function EmployeeAttendancePageContent() {
                   </Button>
                 </TabsContent>
 
-                <TabsContent value="on-duty" className="space-y-3">
-                  <FloatingField id="on-duty-date" label="WFH date">
-                    <SingleDatePicker
-                      id="on-duty-date"
-                      value={
-                        onDutyForm.date
-                          ? parse(onDutyForm.date, 'yyyy-MM-dd', new Date())
-                          : undefined
-                      }
-                      onChange={(date) =>
-                        setOnDutyForm({
-                          ...onDutyForm,
-                          date: date ? format(date, 'yyyy-MM-dd') : '',
-                        })
-                      }
-                      disabled={submitting}
-                    />
-                  </FloatingField>
-                  <FloatingField id="on-duty-location" label="Location (e.g. Home)">
-                    <Input
-                      id="on-duty-location"
-                      type="text"
-                      value={onDutyForm.location}
-                      onChange={(e) => setOnDutyForm({ ...onDutyForm, location: e.target.value })}
-                      className="h-12 rounded-2xl border-slate-300 bg-white pt-5 text-slate-900 placeholder:text-transparent focus-visible:ring-0"
-                      placeholder=" "
-                    />
-                  </FloatingField>
-                  <FloatingField id="on-duty-details" label="Details">
-                    <Textarea
-                      id="on-duty-details"
-                      rows={3}
-                      value={onDutyForm.details}
-                      onChange={(e) => setOnDutyForm({ ...onDutyForm, details: e.target.value })}
-                      className="min-h-[96px] rounded-2xl border-slate-300 bg-white pt-6 text-slate-900 placeholder:text-transparent focus-visible:ring-0"
-                      placeholder=" "
-                    />
-                  </FloatingField>
-                  <Button
-                    className="h-11 w-full rounded-2xl bg-white text-slate-900 hover:bg-white/90"
-                    onClick={() => handleSubmitRequest('on-duty')}
-                    disabled={submitting}
-                  >
-                    <Send className="mr-2 h-4 w-4" />
-                    {submitting ? 'Submitting…' : 'Send request'}
-                  </Button>
-                </TabsContent>
-
                 <TabsContent value="time-off" className="space-y-3">
                   <div className="group relative">
                     <Select value={timeOffForm.leaveType} onValueChange={(value) => setTimeOffForm({ ...timeOffForm, leaveType: value })}>
@@ -1861,15 +1785,11 @@ function EmployeeAttendancePageContent() {
                         <SelectValue placeholder="Select leave type" />
                       </SelectTrigger>
                       <SelectContent>
-                        {(leaveBalances.length
-                          ? leaveBalances.map((b) => b.type)
-                          : ['Casual Leave', 'Sick Leave', 'Earned Leave', 'Work From Home', 'Compensatory Off', 'LOP']
-                        ).map((type) => (
+                        {LEAVE_TYPE_OPTIONS.map((type) => (
                           <SelectItem key={type} value={type}>
                             {type}
                           </SelectItem>
                         ))}
-                        <SelectItem value="Time Off">Leave</SelectItem>
                       </SelectContent>
                     </Select>
                     <label htmlFor="leave-type" className="pointer-events-none absolute left-3 top-2 text-[11px] font-semibold text-slate-500">

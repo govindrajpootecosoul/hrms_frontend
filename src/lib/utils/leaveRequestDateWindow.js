@@ -3,6 +3,17 @@ import { addDays, format, startOfDay } from 'date-fns';
 export const LEAVE_WFH_PAST_DAYS = 30;
 export const LEAVE_WFH_FUTURE_DAYS = 60;
 
+export const LEAVE_TYPE_OPTIONS = ['Leave', 'Work From Home'];
+
+export function formatLeaveTypeLabel(leaveType) {
+  const raw = String(leaveType || '').trim();
+  if (!raw) return 'Leave';
+  const lower = raw.toLowerCase();
+  if (lower === 'casual leave' || lower === 'time off' || lower === 'leave') return 'Leave';
+  if (lower === 'work from home' || lower === 'wfh') return 'Work From Home';
+  return raw;
+}
+
 export function getLeaveWfhDateWindow(referenceDate = new Date()) {
   const today = startOfDay(referenceDate);
   return {

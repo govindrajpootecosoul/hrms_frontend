@@ -69,14 +69,7 @@ const LeavesManagePage = () => {
     reason: '',
   });
 
-  const LEAVE_TYPE_OPTIONS = [
-    'Casual Leave',
-    'Sick Leave',
-    'Earned Leave',
-    'LOP',
-    'Compensatory Off',
-    'Work From Home',
-  ];
+  const LEAVE_TYPE_OPTIONS = ['Leave', 'Work From Home'];
   const [loading, setLoading] = useState(true);
   const [policyLoading, setPolicyLoading] = useState(true);
   const [showLeaveModal, setShowLeaveModal] = useState(false);
@@ -1452,11 +1445,8 @@ const LeavesManagePage = () => {
                 className="px-4 py-2 border border-neutral-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all duration-200"
               >
                 <option value="all">All Types</option>
-                <option value="casual leave">Casual Leave</option>
-                <option value="sick leave">Sick Leave</option>
-                <option value="earned leave">Earned Leave</option>
-                <option value="lop">LOP</option>
-                <option value="compensatory off">Compensatory Off</option>
+                <option value="leave">Leave</option>
+                <option value="work from home">Work From Home</option>
               </select>
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-slate-400" />

@@ -10,44 +10,19 @@ import Table from '@/components/common/Table';
 import Modal from '@/components/common/Modal';
 import Input from '@/components/common/Input';
 
-const LEAVE_TYPE_OPTIONS = [
-  'Casual Leave',
-  'Sick Leave',
-  'Earned Leave',
-  'Work From Home',
-  'Compensatory Off',
-  'Maternity Leave',
-  'LOP',
+const LEAVE_BALANCE_TYPES = [
+  { label: 'Leave', key: 'Casual Leave' },
+  { label: 'Work From Home', key: 'Work From Home' },
 ];
 
 const STANDARD_ALLOCATIONS = {
   'Casual Leave': 12,
-  'Sick Leave': 0,
-  'Earned Leave': 0,
   'Work From Home': 15,
-  'Compensatory Off': 0,
-  'Maternity Leave': 182,
-  'LOP': 0,
 };
-
-const BULK_ALLOCATION_FIELDS = [
-  { key: 'Casual Leave', appliesTo: 'all' },
-  { key: 'Sick Leave', appliesTo: 'all' },
-  { key: 'Earned Leave', appliesTo: 'all' },
-  { key: 'Work From Home', appliesTo: 'all' },
-  { key: 'Compensatory Off', appliesTo: 'all' },
-  { key: 'Maternity Leave', appliesTo: 'female' },
-  { key: 'LOP', appliesTo: 'all' },
-];
 
 const defaultBalances = () => ({
   'Casual Leave': 0,
-  'Sick Leave': 0,
-  'Earned Leave': 0,
   'Work From Home': 0,
-  'Compensatory Off': 0,
-  'Maternity Leave': 0,
-  'LOP': 0,
 });
 
 const resolveEmployeeId = (emp) => {
@@ -57,13 +32,6 @@ const resolveEmployeeId = (emp) => {
   if (fromEmail && fromEmail.includes('@')) return fromEmail.split('@')[0].trim();
   const fallback = String(emp?.id || '').trim();
   return fallback && fallback !== 'N/A' ? fallback : '';
-};
-
-const isFemaleEmployee = (gender) => String(gender || '').trim().toLowerCase() === 'female';
-
-const getLeaveTypesForEmployee = (emp) => {
-  if (isFemaleEmployee(emp?.gender)) return LEAVE_TYPE_OPTIONS;
-  return LEAVE_TYPE_OPTIONS.filter((type) => type !== 'Maternity Leave');
 };
 
 export default function AttendanceLeaveBalancePage() {
@@ -201,7 +169,7 @@ export default function AttendanceLeaveBalancePage() {
     return balancesByEmployeeId.get(employeeId) || defaultBalances();
   }, [adjustEmployee, balancesByEmployeeId]);
 
-  const adjustLeaveTypes = useMemo(() => getLeaveTypesForEmployee(adjustEmployee), [adjustEmployee]);
+  const adjustLeaveTypes = LEAVE_BALANCE_TYPES;
 
   const openAdjust = (emp) => {
     const employeeId = resolveEmployeeId(emp);
@@ -290,10 +258,11 @@ export default function AttendanceLeaveBalancePage() {
     if (!company) return toast?.error?.('Company not found');
 
     const allocations = {};
-    for (const { key } of BULK_ALLOCATION_FIELDS) {
+    for (const { key } of LEAVE_BALANCE_TYPES) {
       const val = Number(bulkAllocations[key] ?? 0);
       if (!Number.isFinite(val) || val < 0) {
-        return toast?.error?.(`${key} must be a valid non-negative number`);
+        const label = LEAVE_BALANCE_TYPES.find((t) => t.key === key)?.label || key;
+        return toast?.error?.(`${label} must be a valid non-negative number`);
       }
       allocations[key] = Math.trunc(val);
     }
@@ -377,16 +346,13 @@ export default function AttendanceLeaveBalancePage() {
         </div>
       ),
     },
-    ...LEAVE_TYPE_OPTIONS.map((t) => ({
-      key: `balance_${t.toLowerCase().replace(/\s+/g, '_')}`,
-      title: t,
+    ...LEAVE_BALANCE_TYPES.map(({ label, key }) => ({
+      key: `balance_${key.toLowerCase().replace(/\s+/g, '_')}`,
+      title: label,
       render: (value, row) => {
-        if (t === 'Maternity Leave' && !isFemaleEmployee(row?.gender)) {
-          return <div className="text-slate-400 tabular-nums">—</div>;
-        }
         const employeeId = resolveEmployeeId(row);
         const balances = balancesByEmployeeId.get(employeeId) || defaultBalances();
-        return <div className="text-slate-900 font-semibold tabular-nums">{Number(balances[t] ?? 0)}</div>;
+        return <div className="text-slate-900 font-semibold tabular-nums">{Number(balances[key] ?? 0)}</div>;
       },
     })),
     {
@@ -544,18 +510,18 @@ export default function AttendanceLeaveBalancePage() {
           <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
             <p className="text-sm font-medium text-slate-900 mb-3">Current leave balances</p>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {adjustLeaveTypes.map((type) => (
+              {adjustLeaveTypes.map(({ label, key }) => (
                 <div
-                  key={type}
+                  key={key}
                   className={`rounded-lg border px-3 py-2 ${
-                    adjustForm.leaveType === type
+                    adjustForm.leaveType === key
                       ? 'border-indigo-300 bg-white shadow-sm'
                       : 'border-slate-200 bg-white/70'
                   }`}
                 >
-                  <div className="text-[11px] text-slate-500 leading-tight">{type}</div>
+                  <div className="text-[11px] text-slate-500 leading-tight">{label}</div>
                   <div className="text-base font-semibold text-slate-900 tabular-nums">
-                    {Number(adjustEmployeeBalances[type] ?? 0)}
+                    {Number(adjustEmployeeBalances[key] ?? 0)}
                   </div>
                 </div>
               ))}
@@ -569,9 +535,9 @@ export default function AttendanceLeaveBalancePage() {
               onChange={(e) => handleAdjustLeaveTypeChange(e.target.value)}
               className="w-full px-4 py-2 border border-neutral-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all duration-200"
             >
-              {adjustLeaveTypes.map((t) => (
-                <option key={t} value={t}>
-                  {t} (current: {Number(adjustEmployeeBalances[t] ?? 0)})
+              {adjustLeaveTypes.map(({ label, key }) => (
+                <option key={key} value={key}>
+                  {label} (current: {Number(adjustEmployeeBalances[key] ?? 0)})
                 </option>
               ))}
             </select>
@@ -632,16 +598,13 @@ export default function AttendanceLeaveBalancePage() {
           <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 space-y-3">
             <p className="text-sm font-medium text-slate-900">Annual standard allocation (sets absolute values)</p>
             <p className="text-xs text-slate-500">
-              Edit leave days below, then apply to all employees. Maternity Leave applies only to female employees.
+              Edit leave days below, then apply to all employees.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {BULK_ALLOCATION_FIELDS.map(({ key, appliesTo }) => (
+              {LEAVE_BALANCE_TYPES.map(({ label, key }) => (
                 <div key={key}>
                   <label className="block text-sm font-medium text-slate-700 mb-1">
-                    {key} *
-                    {appliesTo === 'female' ? (
-                      <span className="ml-1 text-xs font-normal text-slate-500">(female only)</span>
-                    ) : null}
+                    {label} *
                   </label>
                   <Input
                     type="number"
@@ -705,7 +668,9 @@ export default function AttendanceLeaveBalancePage() {
                   {historyRows.slice(0, 200).map((r) => (
                     <tr key={r.id} className="[&>td]:px-4 [&>td]:py-3">
                       <td className="text-slate-700">{r.createdAt ? new Date(r.createdAt).toLocaleString() : '—'}</td>
-                      <td className="text-slate-900 font-medium">{r.leaveType}</td>
+                      <td className="text-slate-900 font-medium">
+                        {r.leaveType === 'Casual Leave' ? 'Leave' : r.leaveType}
+                      </td>
                       <td className="text-right font-semibold tabular-nums text-slate-900">{r.delta}</td>
                       <td className="text-right tabular-nums text-slate-700">{r.previous}</td>
                       <td className="text-right tabular-nums text-slate-700">{r.next}</td>

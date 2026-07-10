@@ -24,6 +24,8 @@ import {
   isDateInLeaveWfhWindow,
   leaveWfhWindowErrorMessage,
   validateLeaveWfhDateRange,
+  LEAVE_TYPE_OPTIONS,
+  formatLeaveTypeLabel,
 } from '@/lib/utils/leaveRequestDateWindow';
 
 const expenseTemplates = [
@@ -32,7 +34,7 @@ const expenseTemplates = [
   { id: 'supplies', label: 'Supplies', amount: '₹600', hint: 'Desk accessories' },
 ];
 
-const LEAVE_TYPES = ['Casual Leave', 'Sick Leave', 'Earned Leave', 'Work From Home', 'Compensatory Off', 'Maternity Leave', 'LOP'];
+const LEAVE_TYPES = LEAVE_TYPE_OPTIONS;
 
 function FloatingField({ id, label, children }) {
   return (
@@ -488,7 +490,7 @@ export default function EmployeeRequestsPage() {
                           <SelectValue placeholder="Select leave type" />
                         </SelectTrigger>
                         <SelectContent className="z-[100]">
-                          {(leaveBalances.length ? leaveBalances.map((b) => b.type) : LEAVE_TYPES).map((type) => (
+                          {LEAVE_TYPES.map((type) => (
                             <SelectItem key={type} value={type}>
                               {type}
                             </SelectItem>
@@ -595,7 +597,7 @@ export default function EmployeeRequestsPage() {
                   <div className="mt-2 space-y-2">
                     <div className="flex items-end justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
                       <div>
-                        <p className="text-xs font-semibold text-slate-600">Casual Leave</p>
+                        <p className="text-xs font-semibold text-slate-600">Leave</p>
                         <p className="mt-1 text-2xl font-semibold text-slate-900">{casualLeaveBalance}</p>
                       </div>
                       <p className="text-xs font-semibold text-slate-500">days</p>
@@ -607,30 +609,6 @@ export default function EmployeeRequestsPage() {
                       </div>
                       <p className="text-xs font-semibold text-slate-500">days</p>
                     </div>
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    {leaveBalances
-                      .filter(
-                        (balance) =>
-                          Number(balance.balance ?? 0) > 0 &&
-                          !['Casual Leave', 'Work From Home', 'LOP'].includes(balance.type)
-                      )
-                      .map((balance) => {
-                      const active = leaveType && String(leaveType) === String(balance.type);
-                      return (
-                        <div
-                          key={balance.type}
-                          className={[
-                            'rounded-2xl border p-3 transition',
-                            active ? 'border-purple-300 bg-purple-50' : 'border-slate-200 bg-white hover:bg-slate-50',
-                          ].join(' ')}
-                        >
-                          <p className="text-xs text-slate-500">{balance.type}</p>
-                          <p className="mt-1 text-xl font-semibold text-slate-900">{balance.balance}</p>
-                          <p className="text-xs text-slate-500">days</p>
-                        </div>
-                      );
-                    })}
                   </div>
 
                   <div className="mt-4 rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
@@ -686,7 +664,7 @@ export default function EmployeeRequestsPage() {
                                 {req.status || 'Pending'}
                               </Badge>
                               <span className="text-sm font-semibold text-slate-900">
-                                {req.leaveType ? (req.leaveType === 'Time Off' ? 'Leave' : req.leaveType) : 'Leave'}
+                                {formatLeaveTypeLabel(req.leaveType)}
                               </span>
                               {req.halfDay ? (
                                 <span className="text-xs font-semibold text-indigo-600">• Half day</span>
@@ -885,7 +863,7 @@ export default function EmployeeRequestsPage() {
                             </div>
                             <div className="mt-1 text-xs text-slate-600 flex flex-wrap gap-x-2 gap-y-1">
                               <span className="font-medium text-slate-700">
-                                {req.leaveType ? (req.leaveType === 'Time Off' ? 'Leave' : req.leaveType) : 'Leave'}
+                                {formatLeaveTypeLabel(req.leaveType)}
                               </span>
                               {req.employeeDepartment ? <span>• {req.employeeDepartment}</span> : null}
                               <span>• {req.dateRange || 'N/A'}</span>
