@@ -9,6 +9,7 @@ import Button from '@/components/common/Button';
 import Table from '@/components/common/Table';
 import Modal from '@/components/common/Modal';
 import Input from '@/components/common/Input';
+import { formatLeaveTypeLabel } from '@/lib/utils/leaveRequestDateWindow';
 
 const LEAVE_BALANCE_TYPES = [
   { label: 'Leave', key: 'Casual Leave' },
@@ -33,6 +34,8 @@ const resolveEmployeeId = (emp) => {
   const fallback = String(emp?.id || '').trim();
   return fallback && fallback !== 'N/A' ? fallback : '';
 };
+
+const normalizeEmployeeIdKey = (id) => String(id || '').trim().toUpperCase();
 
 export default function AttendanceLeaveBalancePage() {
   const params = useParams();
@@ -106,7 +109,11 @@ export default function AttendanceLeaveBalancePage() {
         const rows = json.data?.balances || [];
         const map = new Map();
         rows.forEach((r) => {
-          map.set(String(r.employeeId || ''), { ...defaultBalances(), ...(r.balances || {}) });
+          const rawId = String(r.employeeId || '').trim();
+          if (!rawId) return;
+          const balances = { ...defaultBalances(), ...(r.balances || {}) };
+          map.set(rawId, balances);
+          map.set(normalizeEmployeeIdKey(rawId), balances);
         });
         return map;
       }
@@ -163,10 +170,15 @@ export default function AttendanceLeaveBalancePage() {
     }
   }, [currentPage, totalPages]);
 
+  const getEmployeeBalances = (employeeId) => {
+    const id = String(employeeId || '').trim();
+    if (!id) return defaultBalances();
+    return balancesByEmployeeId.get(id) || balancesByEmployeeId.get(normalizeEmployeeIdKey(id)) || defaultBalances();
+  };
+
   const adjustEmployeeBalances = useMemo(() => {
     const employeeId = String(adjustEmployee?.employeeId || '').trim();
-    if (!employeeId) return defaultBalances();
-    return balancesByEmployeeId.get(employeeId) || defaultBalances();
+    return getEmployeeBalances(employeeId);
   }, [adjustEmployee, balancesByEmployeeId]);
 
   const adjustLeaveTypes = LEAVE_BALANCE_TYPES;
@@ -174,7 +186,7 @@ export default function AttendanceLeaveBalancePage() {
   const openAdjust = (emp) => {
     const employeeId = resolveEmployeeId(emp);
     if (!employeeId) return toast?.error?.('Employee ID not found');
-    const balances = balancesByEmployeeId.get(employeeId) || defaultBalances();
+    const balances = getEmployeeBalances(employeeId);
     setAdjustEmployee({ ...emp, employeeId });
     setAdjustForm({
       leaveType: 'Casual Leave',
@@ -351,7 +363,7 @@ export default function AttendanceLeaveBalancePage() {
       title: label,
       render: (value, row) => {
         const employeeId = resolveEmployeeId(row);
-        const balances = balancesByEmployeeId.get(employeeId) || defaultBalances();
+        const balances = getEmployeeBalances(employeeId);
         return <div className="text-slate-900 font-semibold tabular-nums">{Number(balances[key] ?? 0)}</div>;
       },
     })),
@@ -668,9 +680,7 @@ export default function AttendanceLeaveBalancePage() {
                   {historyRows.slice(0, 200).map((r) => (
                     <tr key={r.id} className="[&>td]:px-4 [&>td]:py-3">
                       <td className="text-slate-700">{r.createdAt ? new Date(r.createdAt).toLocaleString() : '—'}</td>
-                      <td className="text-slate-900 font-medium">
-                        {r.leaveType === 'Casual Leave' ? 'Leave' : r.leaveType}
-                      </td>
+                      <td className="text-slate-900 font-medium">{formatLeaveTypeLabel(r.leaveType)}</td>
                       <td className="text-right font-semibold tabular-nums text-slate-900">{r.delta}</td>
                       <td className="text-right tabular-nums text-slate-700">{r.previous}</td>
                       <td className="text-right tabular-nums text-slate-700">{r.next}</td>

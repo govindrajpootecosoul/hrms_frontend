@@ -26,6 +26,7 @@ import {
   validateLeaveWfhDateRange,
   LEAVE_TYPE_OPTIONS,
   formatLeaveTypeLabel,
+  resolveLeaveBalance,
 } from '@/lib/utils/leaveRequestDateWindow';
 
 const expenseTemplates = [
@@ -124,8 +125,8 @@ export default function EmployeeRequestsPage() {
   const requests = requestsData?.recentRequests || [];
   const leaveBalances = requestsData?.leaveBalances || [];
   const leaveDateWindow = useMemo(() => getLeaveWfhDateWindow(), []);
-  const casualLeaveBalance = Number(leaveBalances.find((b) => b.type === 'Casual Leave')?.balance ?? 0);
-  const wfhBalance = Number(leaveBalances.find((b) => b.type === 'Work From Home')?.balance ?? 0);
+  const leaveBalance = resolveLeaveBalance(leaveBalances, 'leave');
+  const wfhBalance = resolveLeaveBalance(leaveBalances, 'wfh');
 
   useEffect(() => {
     const fetchRequests = async () => {
@@ -598,7 +599,7 @@ export default function EmployeeRequestsPage() {
                     <div className="flex items-end justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
                       <div>
                         <p className="text-xs font-semibold text-slate-600">Leave</p>
-                        <p className="mt-1 text-2xl font-semibold text-slate-900">{casualLeaveBalance}</p>
+                        <p className="mt-1 text-2xl font-semibold text-slate-900">{leaveBalance}</p>
                       </div>
                       <p className="text-xs font-semibold text-slate-500">days</p>
                     </div>

@@ -16,15 +16,10 @@ import {
   Settings,
   FileText,
   Network,
-  Receipt,
   BarChart3,
-  Wallet,
   CheckSquare,
   FileCheck,
   Briefcase,
-  CreditCard,
-  ClipboardList,
-  ListChecks,
 } from 'lucide-react';
 
 const Sidebar = ({ isOpen, onClose, menuItems = [] }) => {
@@ -265,48 +260,10 @@ export const HRMS_MENU_ITEMS = [
     icon: <Clock className="w-5 h-5" />
   },
   {
-    id: 'payroll',
-    label: 'Payroll',
-    path: '/hrms/payroll',
-    icon: <Wallet className="w-5 h-5" />
-  },
-  {
-    id: 'expenses',
-    label: 'Expense & Reimbursement',
-    path: '/hrms/expenses',
-    icon: <CreditCard className="w-5 h-5" />,
-    children: [
-      {
-        id: 'expenses-overview',
-        label: 'Overview Dashboard',
-        path: '/hrms/expenses/overview',
-        icon: <BarChart3 className="w-4 h-4" />
-      },
-      {
-        id: 'expenses-expenses-advances',
-        label: 'Expenses & Advances',
-        path: '/hrms/expenses/expenses-advances',
-        icon: <ClipboardList className="w-4 h-4" />
-      },
-      {
-        id: 'expenses-management',
-        label: 'Approval Management',
-        path: '/hrms/expenses/management',
-        icon: <ListChecks className="w-4 h-4" />
-      }
-    ]
-  },
-  {
     id: 'reports',
     label: 'Reports',
     path: '/hrms/reports',
     icon: <FileText className="w-5 h-5" />
-  },
-  {
-    id: 'organisation-chart',
-    label: 'Organisation Chart',
-    path: '/hrms/organisation-chart',
-    icon: <Network className="w-5 h-5" />
   },
   {
     id: 'settings',

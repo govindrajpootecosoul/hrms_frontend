@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AlarmClock, BarChart3, CalendarDays, Clock4, Percent, Send, Timer } from 'lucide-react';
 import { eachDayOfInterval, endOfMonth, format, getDaysInMonth, isWeekend, parse, startOfMonth, subMonths } from 'date-fns';
 import { API_BASE_URL, CHECKIN_STATUS_POLL_MS } from '@/lib/utils/constants';
-import { validateLeaveWfhDateRange, leaveWfhWindowErrorMessage, LEAVE_TYPE_OPTIONS, formatLeaveTypeLabel } from '@/lib/utils/leaveRequestDateWindow';
+import { validateLeaveWfhDateRange, leaveWfhWindowErrorMessage, LEAVE_TYPE_OPTIONS, formatLeaveTypeLabel, resolveLeaveBalance } from '@/lib/utils/leaveRequestDateWindow';
 import { usePageVisible } from '@/lib/hooks/usePageVisible';
 import RequestThread from '@/components/employee-portal/RequestThread';
 import LeaveDateRangePicker from '@/components/employee-portal/LeaveDateRangePicker';
@@ -95,13 +95,8 @@ function GlassCard({ className = '', children, tone = 'light' }) {
 }
 
 function LeaveBalanceKpiCard({ loading, leaveBalances = [] }) {
-  const balanceByType = leaveBalances.reduce((acc, item) => {
-    acc[item.type] = Number(item.balance ?? 0);
-    return acc;
-  }, {});
-
-  const casualLeaveDays = balanceByType['Casual Leave'] ?? 0;
-  const wfhDays = balanceByType['Work From Home'] ?? 0;
+  const leaveDays = resolveLeaveBalance(leaveBalances, 'leave');
+  const wfhDays = resolveLeaveBalance(leaveBalances, 'wfh');
 
   return (
     <div className="group rounded-2xl border border-slate-200/70 bg-white px-4 py-3 shadow-[0_4px_12px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:shadow-md">
@@ -116,7 +111,7 @@ function LeaveBalanceKpiCard({ loading, leaveBalances = [] }) {
               '—'
             ) : (
               <span className="tabular-nums">
-                {casualLeaveDays} CL <span className="font-normal text-slate-400">·</span> {wfhDays} WFH
+                {leaveDays} Leave <span className="font-normal text-slate-400">·</span> {wfhDays} WFH
               </span>
             )}
           </div>
@@ -1220,28 +1215,6 @@ function EmployeeAttendancePageContent() {
         />
         <LeaveBalanceKpiCard loading={loadingData} leaveBalances={leaveBalances} />
       </div>
-
-      {leaveBalances.some(
-        (item) =>
-          Number(item.balance ?? 0) > 0 &&
-          !['Casual Leave', 'Work From Home', 'LOP'].includes(item.type)
-      ) ? (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-          {leaveBalances
-            .filter(
-              (item) =>
-                Number(item.balance ?? 0) > 0 &&
-                !['Casual Leave', 'Work From Home', 'LOP'].includes(item.type)
-            )
-            .map((item) => (
-              <div key={item.type} className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{item.type}</p>
-                <p className="mt-1 text-xl font-semibold text-slate-900 tabular-nums">{Number(item.balance ?? 0)}</p>
-                <p className="text-xs text-slate-500">days</p>
-              </div>
-            ))}
-        </div>
-      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-[7fr_3fr]">
         {/* Left: History */}

@@ -81,7 +81,8 @@ export default function HRMSLayout({ children }) {
           pathname?.includes('/payroll') ||
           pathname?.includes('/attendance') ||
           pathname?.includes('/leaves') ||
-          pathname?.includes('/expenses') ? (
+          pathname?.includes('/expenses') ||
+          pathname?.includes('/settings') ? (
             children
           ) : (
             <div className="flex flex-col items-center justify-center min-h-[60vh] space-y-4">

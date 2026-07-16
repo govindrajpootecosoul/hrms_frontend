@@ -2,7 +2,7 @@
 
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { FileText, Wallet } from 'lucide-react';
+import { FileText, Wallet, CalendarDays } from 'lucide-react';
 
 export default function AttendanceLeaveLayout({ children }) {
   const params = useParams();
@@ -13,13 +13,14 @@ export default function AttendanceLeaveLayout({ children }) {
   // Get companyId from params or sessionStorage if undefined
   useEffect(() => {
     let validCompanyId = params?.companyId;
-    
+
     // If companyId is undefined, try to get it from sessionStorage
     if (!validCompanyId || validCompanyId === 'undefined') {
       if (typeof window !== 'undefined') {
-        const storedCompanyId = sessionStorage.getItem('selectedCompany') || 
-                               sessionStorage.getItem('selected_company_id') ||
-                               localStorage.getItem('selected_company_id');
+        const storedCompanyId =
+          sessionStorage.getItem('selectedCompany') ||
+          sessionStorage.getItem('selected_company_id') ||
+          localStorage.getItem('selected_company_id');
         if (storedCompanyId) {
           validCompanyId = storedCompanyId;
         }
@@ -41,7 +42,8 @@ export default function AttendanceLeaveLayout({ children }) {
       (pathname &&
         pathname.endsWith('/attendance/leave') &&
         !pathname.includes('/manage') &&
-        !pathname.includes('/balance'));
+        !pathname.includes('/balance') &&
+        !pathname.includes('/details'));
 
     const isOnOverviewPath =
       pathname && pathname.includes('/attendance/leave/overview');
@@ -61,18 +63,24 @@ export default function AttendanceLeaveLayout({ children }) {
     {
       id: 'manage',
       label: 'Leave Manage',
-      icon: <FileText className="w-4 h-4" />
+      icon: <FileText className="w-4 h-4" />,
     },
     {
       id: 'balance',
       label: 'Leave Balance',
-      icon: <Wallet className="w-4 h-4" />
-    }
+      icon: <Wallet className="w-4 h-4" />,
+    },
+    {
+      id: 'details',
+      label: 'Leaves & WFH Details',
+      icon: <CalendarDays className="w-4 h-4" />,
+    },
   ];
 
   // Determine active tab based on pathname
   const getActiveTab = () => {
     if (pathname && pathname.includes('/attendance/leave/balance')) return 'balance';
+    if (pathname && pathname.includes('/attendance/leave/details')) return 'details';
     return 'manage';
   };
 
@@ -113,7 +121,9 @@ export default function AttendanceLeaveLayout({ children }) {
                     : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
                 }`}
               >
-                {tab.icon ? <span className={isActive ? 'text-slate-900' : 'text-slate-500'}>{tab.icon}</span> : null}
+                {tab.icon ? (
+                  <span className={isActive ? 'text-slate-900' : 'text-slate-500'}>{tab.icon}</span>
+                ) : null}
                 <span>{tab.label}</span>
               </button>
             );
@@ -128,4 +138,3 @@ export default function AttendanceLeaveLayout({ children }) {
     </div>
   );
 }
-

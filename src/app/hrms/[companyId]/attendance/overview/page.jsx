@@ -4,7 +4,6 @@ import { useState, useMemo, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import { useCompany } from '@/lib/context/CompanyContext';
 import { useToast } from '@/components/common/Toast';
-import BarGraph from '@/components/charts/BarGraph';
 import Table from '@/components/common/Table';
 import Card from '@/components/common/Card';
 import AttendanceTable from '@/components/hrms/AttendanceTable';
@@ -384,95 +383,6 @@ const AttendanceOverviewPage = () => {
   };
 
   // Stats are now fetched from backend, no need to calculate
-
-  // Calculate attendance distribution for chart
-  const attendanceDistribution = useMemo(() => {
-    const headcount = (stats.activeEmployees ?? stats.totalEmployees) || 1;
-    const presentCount = stats.presentToday;
-    const absentCount = stats.absentToday;
-    const onLeaveCount = stats.onLeaveToday;
-    const wfhCount = stats.onWFHToday;
-    
-    const presentPercent = Math.round((presentCount / headcount) * 100);
-    const absentPercent = Math.round((absentCount / headcount) * 100);
-    const onLeavePercent = Math.round((onLeaveCount / headcount) * 100);
-    const wfhPercent = Math.round((wfhCount / headcount) * 100);
-    
-    return {
-      data: [presentPercent, absentPercent, onLeavePercent, wfhPercent],
-      categories: ['Present', 'Absent', 'On Leave', 'WFH'],
-      colors: ['#10b981', '#ef4444', '#f59e0b', '#3b82f6']
-    };
-  }, [stats]);
-
-  // Generate last 7 days trends data (simplified - showing only today's data)
-  const last7DaysTrends = useMemo(() => {
-    const today = new Date().toISOString().split('T')[0];
-    const dates = [today];
-    
-    const formatDate = (dateStr) => {
-      const date = new Date(dateStr);
-      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-      return `${days[date.getDay()]} ${months[date.getMonth()]} ${date.getDate().toString().padStart(2, '0')}`;
-    };
-
-    const employeeMap = new Map();
-    attendance.forEach(record => {
-      if (!employeeMap.has(record.biometricId)) {
-        employeeMap.set(record.biometricId, {
-          biometricId: record.biometricId,
-          name: record.employeeName,
-          department: record.department || 'General'
-        });
-      }
-    });
-
-    const trendsData = Array.from(employeeMap.values()).slice(0, 10).map(emp => {
-      const row = {
-        id: emp.biometricId,
-        employee: emp.name,
-        department: emp.department
-      };
-      
-      dates.forEach(date => {
-        const record = attendance.find(r => 
-          r.biometricId === emp.biometricId && r.date === date
-        );
-        
-        let badge = { letter: '-', color: 'neutral' };
-        if (record) {
-          switch (record.status) {
-            case 'present':
-              badge = { letter: 'P', color: 'success' };
-              break;
-            case 'absent':
-              badge = { letter: 'A', color: 'danger' };
-              break;
-            case 'on-leave':
-              badge = { letter: 'L', color: 'warning' };
-              break;
-            case 'wfh':
-            case 'work-from-home':
-              badge = { letter: 'W', color: 'secondary' };
-              break;
-            default:
-              badge = { letter: '-', color: 'neutral' };
-          }
-        }
-        
-        row[`date_${date}`] = badge;
-      });
-      
-      return row;
-    });
-
-    return {
-      data: trendsData,
-      dates: dates,
-      formattedDates: dates.map(formatDate)
-    };
-  }, [attendance]);
 
   // Filtered attendance for main table
   const filteredAttendance = useMemo(() => {
@@ -1000,78 +910,6 @@ const AttendanceOverviewPage = () => {
             );
           })}
         </div>
-      </div>
-
-      {/* Attendance Distribution Chart and Trends Table */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Chart */}
-        <Card className="border border-slate-200/70 rounded-2xl shadow-[0_4px_12px_rgba(0,0,0,0.03)] p-6">
-          <BarGraph
-            title="Attendance Distribution"
-            subtitle="Click on a bar to filter trends below"
-            data={[{ name: 'Percentage', data: attendanceDistribution.data }]}
-            categories={attendanceDistribution.categories}
-            seriesName="Percentage"
-            height={280}
-            colors={attendanceDistribution.colors}
-            horizontal={true}
-            showGrid={true}
-            dataLabels={false}
-            xAxisTitle="Percentage"
-            yAxisTitle=""
-            barWidth="40%"
-            onDataPointClick={(dataPoint) => {
-              console.log('Bar clicked:', dataPoint);
-            }}
-          />
-        </Card>
-
-        {/* Trends Table */}
-        <Card
-          title="Last 7 Days Trends"
-          subtitle="Employee attendance trends for last 7 days"
-          className="border border-slate-200/70 rounded-2xl shadow-[0_4px_12px_rgba(0,0,0,0.03)]"
-        >
-          <Table
-            columns={[
-              {
-                key: 'employee',
-                title: 'Employee',
-                render: (value, row) => (
-                  <div>
-                    <div className="font-semibold text-slate-900">{value}</div>
-                    <div className="text-xs text-slate-600 mt-0.5">{row.department}</div>
-                  </div>
-                )
-              },
-              ...last7DaysTrends.dates.map((date, index) => ({
-                key: `date_${date}`,
-                title: last7DaysTrends.formattedDates[index],
-                render: (value, row) => {
-                  const badge = value || { letter: '-', color: 'neutral' };
-                  const colorMap = {
-                    success: 'bg-green-100 text-green-700 border-green-200',
-                    danger: 'bg-red-100 text-red-700 border-red-200',
-                    warning: 'bg-yellow-100 text-yellow-700 border-yellow-200',
-                    secondary: 'bg-blue-100 text-blue-700 border-blue-200',
-                    neutral: 'bg-neutral-100 text-neutral-500 border-neutral-200'
-                  };
-                  return (
-                    <div className="flex justify-center">
-                      <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold border ${colorMap[badge.color] || colorMap.neutral}`}>
-                        {badge.letter}
-                      </div>
-                    </div>
-                  );
-                }
-              }))
-            ]}
-            data={last7DaysTrends.data}
-            scrollable={true}
-            maxHeight="400px"
-            className="border-0 shadow-none"
-          />
-        </Card>
       </div>
 
       {/* Attendance Log - Daily Basis */}
