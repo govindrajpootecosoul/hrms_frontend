@@ -36,7 +36,7 @@ export default function UsersPage() {
   const [deptSubmitting, setDeptSubmitting] = useState(false);
   const [deptSubmitError, setDeptSubmitError] = useState(null);
   const [deptDraft, setDeptDraft] = useState({});
-  const [activeSection, setActiveSection] = useState('users'); // 'users' | 'dept'
+  const [activeSection, setActiveSection] = useState('users'); // 'users' | 'dept' | 'emailAlerts'
   const [formData, setFormData] = useState({
     name: '',
     email: '',
@@ -204,6 +204,21 @@ export default function UsersPage() {
     }
   };
 
+  const handleToggleAttendanceReminder = async (userId, enabled) => {
+    try {
+      setSubmitError(null);
+      await updateUser(userId, { attendanceReminderEmails: enabled });
+      setSubmitSuccess(
+        enabled
+          ? 'Check-in / check-out email alerts enabled for this employee.'
+          : 'Check-in / check-out email alerts disabled for this employee.'
+      );
+    } catch (err) {
+      console.error('Failed to update attendance reminder preference:', err);
+      setSubmitError(err.message || 'Failed to update email alert preference');
+    }
+  };
+
   // Ensure portalList is an array
   const portals = Array.isArray(portalList) ? portalList : [];
   // Map portal names to display names (matching old design)
@@ -216,6 +231,7 @@ export default function UsersPage() {
     'Query Tracker': 'QUERY TRACKER'
   };
   const tableHeaders = ['Name', 'Email', 'Role', 'Active', ...portals.map(p => portalDisplayMap[p] || p.toUpperCase()), 'Actions'];
+  const emailAlertHeaders = ['Name', 'Email', 'Employee ID', 'Status', 'Check-in / Check-out Emails'];
 
   const normalizeDept = (value) => String(value || '').trim().toLowerCase();
 
@@ -244,6 +260,29 @@ export default function UsersPage() {
       return name.includes(query) || email.includes(query) || employeeId.includes(query) || department.includes(query);
     });
   }, [users, searchQuery]);
+
+  const emailAlertUsers = useMemo(() => {
+    return [...filteredUsers].sort((a, b) => {
+      const aActive = a?.isActive === true ? 0 : 1;
+      const bActive = b?.isActive === true ? 0 : 1;
+      if (aActive !== bActive) return aActive - bActive;
+      return String(a?.name || '').localeCompare(String(b?.name || ''));
+    });
+  }, [filteredUsers]);
+
+  const emailAlertStats = useMemo(() => {
+    const list = Array.isArray(users) ? users : [];
+    const withEmail = list.filter((u) => String(u?.email || '').includes('@'));
+    const preferenceOn = withEmail.filter((u) => u?.attendanceReminderEmails !== false);
+    const receiving = preferenceOn.filter((u) => u?.isActive === true);
+    const inactivePreference = preferenceOn.filter((u) => u?.isActive !== true);
+    return {
+      total: list.length,
+      preferenceOn: preferenceOn.length,
+      receiving: receiving.length,
+      inactivePreference: inactivePreference.length,
+    };
+  }, [users]);
 
   if (loading) {
     return (
@@ -280,7 +319,7 @@ export default function UsersPage() {
       )}
 
       {/* Section selector cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
         <button
           type="button"
           onClick={() => setActiveSection('dept')}
@@ -321,6 +360,28 @@ export default function UsersPage() {
             </div>
             <div className="text-xs font-medium text-gray-500">
               {Array.isArray(users) ? `${users.length} users` : '—'}
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSection('emailAlerts')}
+          className={`text-left bg-white rounded-lg border shadow-sm px-5 py-4 transition ${
+            activeSection === 'emailAlerts'
+              ? 'border-blue-300 ring-2 ring-blue-100'
+              : 'border-gray-100 hover:border-gray-200'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-gray-900">Email Alerts</div>
+              <div className="text-xs text-gray-500 mt-1">
+                Check-in &amp; check-out reminder emails per employee.
+              </div>
+            </div>
+            <div className="text-xs font-medium text-gray-500">
+              {emailAlertStats.receiving} receiving
             </div>
           </div>
         </button>
@@ -459,6 +520,122 @@ export default function UsersPage() {
                 })}
               </div>
             )}
+          </div>
+        </div>
+      ) : activeSection === 'emailAlerts' ? (
+        <div className="bg-white rounded-lg shadow border border-gray-100 overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-100">
+            <div className="text-sm font-semibold text-gray-800">Check-in / Check-out Email Alerts</div>
+            <div className="text-xs text-gray-500 mt-1">
+              Choose who should receive weekday check-in (9:00 AM) and check-out (5:30 PM) reminder emails.
+              Only employees with isActive true and alerts enabled actually receive emails.
+              Inactive employees can be configured here, but no emails are sent to them.
+            </div>
+            <div className="mt-2 flex flex-wrap gap-3 text-xs text-gray-600">
+              <span>{emailAlertStats.receiving} receiving emails</span>
+              <span>•</span>
+              <span>{emailAlertStats.preferenceOn} alerts on</span>
+              <span>•</span>
+              <span>{emailAlertStats.inactivePreference} inactive (preference saved)</span>
+            </div>
+          </div>
+
+          <div className="px-5 py-4 border-b border-gray-100">
+            <div className="relative">
+              <input
+                type="text"
+                placeholder="Search by name, email, ID, or department"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full px-4 py-2 pl-10 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              />
+              <svg
+                className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+                />
+              </svg>
+            </div>
+            {searchQuery && (
+              <div className="mt-2 text-sm text-gray-600">
+                Showing {emailAlertUsers.length} of {users.length} employees
+              </div>
+            )}
+          </div>
+
+          <div className="overflow-x-auto">
+            <div className="min-w-full inline-block align-middle">
+              <AdminTable headers={emailAlertHeaders}>
+                {emailAlertUsers.length === 0 ? (
+                  <tr>
+                    <td colSpan={emailAlertHeaders.length} className="px-6 py-8 text-center text-gray-500">
+                      {searchQuery ? 'No employees found matching your search.' : 'No employees found.'}
+                    </td>
+                  </tr>
+                ) : (
+                  emailAlertUsers.map((user) => {
+                    const userId = user.id || user._id;
+                    const hasValidEmail = String(user.email || '').includes('@');
+                    const alertsEnabled = user.attendanceReminderEmails !== false;
+                    const isActive = user.isActive === true;
+                    const willReceiveEmails = isActive && alertsEnabled && hasValidEmail;
+
+                    return (
+                      <tr key={userId} className="hover:bg-gray-50">
+                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                          <div className="flex items-center space-x-3">
+                            <div className="w-10 h-10 bg-gradient-to-br from-emerald-500 to-teal-600 rounded-full flex items-center justify-center text-white font-semibold shadow-md">
+                              {(user.name || 'U').charAt(0).toUpperCase()}
+                            </div>
+                            <span>{user.name || 'N/A'}</span>
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                          {user.email || '—'}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                          {user.employeeId || '—'}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                              isActive ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'
+                            }`}
+                          >
+                            {isActive ? 'Active' : 'Inactive'}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <div className="flex items-center gap-3">
+                            <AdminToggle
+                              checked={alertsEnabled}
+                              disabled={!hasValidEmail}
+                              onChange={() => handleToggleAttendanceReminder(userId, !alertsEnabled)}
+                            />
+                            <span className="text-xs text-gray-500">
+                              {!hasValidEmail
+                                ? 'No email on file'
+                                : willReceiveEmails
+                                  ? 'Sending'
+                                  : !isActive && alertsEnabled
+                                    ? 'Saved (inactive)'
+                                    : 'Not sending'}
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </AdminTable>
+            </div>
           </div>
         </div>
       ) : (

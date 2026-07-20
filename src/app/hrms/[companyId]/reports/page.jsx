@@ -1,6 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { useParams } from 'next/navigation';
+import * as XLSX from 'xlsx';
 import {
   FileText,
   Download,
@@ -17,14 +19,14 @@ import {
   ClipboardList,
   Briefcase,
   FileSpreadsheet,
-  Wallet,
-  PiggyBank,
-  Sparkles
 } from 'lucide-react';
 import Card from '@/components/common/Card';
 import Button from '@/components/common/Button';
 import Modal from '@/components/common/Modal';
 import Input from '@/components/common/Input';
+import { useCompany } from '@/lib/context/CompanyContext';
+import { useToast } from '@/components/common/Toast';
+import { API_BASE_URL } from '@/lib/utils/constants';
 
 const reportTypes = [
   {
@@ -117,107 +119,366 @@ const reportTypes = [
   },
 ];
 
-// Mock KPI data
-const expenseReportTypes = [
-  {
-    id: 'expense-category',
-    name: 'Category-wise Expense Report',
-    description: 'Breakdown of expenses by categories',
-    icon: FileText,
-    gradient: 'from-blue-600 via-cyan-600 to-blue-700',
-    shadow: 'shadow-blue-500/30',
-  },
-  {
-    id: 'expense-employee',
-    name: 'Employee-wise Expense Report',
-    description: 'Expenses claimed per employee',
-    icon: Users,
-    gradient: 'from-emerald-600 via-teal-600 to-green-700',
-    shadow: 'shadow-emerald-500/30',
-  },
-  {
-    id: 'expense-department',
-    name: 'Department-wise Monthly Spend',
-    description: 'Monthly spend by department',
-    icon: Building2,
-    gradient: 'from-purple-600 via-indigo-600 to-purple-700',
-    shadow: 'shadow-purple-500/30',
-  },
-  {
-    id: 'advance-outstanding',
-    name: 'Advance Outstanding Report',
-    description: 'Track balances pending settlement',
-    icon: FileCheck,
-    gradient: 'from-amber-600 via-orange-600 to-amber-700',
-    shadow: 'shadow-amber-500/30',
-  },
-  {
-    id: 'turnaround-time',
-    name: 'Reimbursement Turnaround Time',
-    description: 'Average processing duration',
-    icon: Clock,
-    gradient: 'from-cyan-600 via-blue-600 to-cyan-700',
-    shadow: 'shadow-cyan-500/30',
-  },
-  {
-    id: 'policy-violation',
-    name: 'Policy Violation Report',
-    description: 'Flagged expenses summary',
-    icon: Shield,
-    gradient: 'from-rose-600 via-pink-600 to-rose-700',
-    shadow: 'shadow-rose-500/30',
-  },
-  {
-    id: 'expense-budget-log',
-    name: 'Expense Budget Log',
-    description: 'Actual vs planned spending for each cost center',
-    icon: Wallet,
-    gradient: 'from-slate-600 via-slate-500 to-slate-700',
-    shadow: 'shadow-slate-500/30',
-  },
-  {
-    id: 'advance-budget-log',
-    name: 'Advance Budget Log',
-    description: 'Budget tracking for advances and settlements',
-    icon: PiggyBank,
-    gradient: 'from-fuchsia-600 via-purple-600 to-fuchsia-700',
-    shadow: 'shadow-fuchsia-500/30',
-  },
-];
+function formatDate(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleDateString('en-IN', { year: 'numeric', month: 'short', day: 'numeric' });
+}
 
-const mockKPIs = {
-  totalReportsGenerated: 247,
-  reportsDownloadedToday: 18,
-  activeReportTypes: 11,
-  scheduledReports: 5,
-};
+function ymdLocal(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
-const allReportDefinitions = [...reportTypes, ...expenseReportTypes];
+function calcTenure(joiningDate) {
+  if (!joiningDate) return '-';
+  const start = new Date(joiningDate);
+  if (Number.isNaN(start.getTime())) return '-';
+  const now = new Date();
+  let years = now.getFullYear() - start.getFullYear();
+  let months = now.getMonth() - start.getMonth();
+  if (months < 0) {
+    years -= 1;
+    months += 12;
+  }
+  if (years > 0 && months > 0) return `${years}y ${months}m`;
+  if (years > 0) return `${years} year${years > 1 ? 's' : ''}`;
+  if (months > 0) return `${months} month${months > 1 ? 's' : ''}`;
+  return 'Less than a month';
+}
+
+function downloadExcel(rows, sheetName, fileName) {
+  const data = Array.isArray(rows) && rows.length ? rows : [{ Info: 'No records found' }];
+  const ws = XLSX.utils.json_to_sheet(data);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
+  XLSX.writeFile(wb, fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`);
+}
+
+function downloadPdfPrint(rows, title) {
+  const data = Array.isArray(rows) && rows.length ? rows : [{ Info: 'No records found' }];
+  const keys = Object.keys(data[0] || { Info: '' });
+  const header = keys.map((k) => `<th style="border:1px solid #ccc;padding:6px;background:#f1f5f9;text-align:left">${k}</th>`).join('');
+  const body = data
+    .map(
+      (row) =>
+        `<tr>${keys
+          .map((k) => `<td style="border:1px solid #ddd;padding:6px">${row[k] ?? ''}</td>`)
+          .join('')}</tr>`
+    )
+    .join('');
+  const html = `<!DOCTYPE html><html><head><title>${title}</title>
+    <style>body{font-family:Arial,sans-serif;padding:24px} h1{font-size:18px} table{border-collapse:collapse;width:100%;font-size:12px}</style>
+    </head><body>
+    <h1>${title}</h1>
+    <p>Generated: ${new Date().toLocaleString('en-IN')}</p>
+    <table><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table>
+    <script>window.onload=function(){window.print();}</script>
+    </body></html>`;
+  const w = window.open('', '_blank');
+  if (!w) throw new Error('Popup blocked. Allow popups to download PDF.');
+  w.document.write(html);
+  w.document.close();
+}
 
 export default function ReportsPage() {
+  const params = useParams();
+  const companyId = params?.companyId;
+  const { currentCompany } = useCompany();
+  const toast = useToast?.() || { error: () => {}, success: () => {}, info: () => {} };
+
   const [selectedReport, setSelectedReport] = useState(null);
   const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
+  const [downloadingId, setDownloadingId] = useState(null);
   const [reportConfig, setReportConfig] = useState({
     dateRange: 'last-month',
     startDate: '',
     endDate: '',
     department: 'all',
     status: 'all',
-    format: 'pdf',
+    format: 'xlsx',
   });
 
+  const getCompanyName = useCallback(() => {
+    let company = currentCompany?.name;
+    if (!company && typeof window !== 'undefined') {
+      company =
+        sessionStorage.getItem('selectedCompany') ||
+        sessionStorage.getItem('adminSelectedCompany');
+    }
+    if (!company && companyId && companyId !== 'undefined' && typeof window !== 'undefined') {
+      company = sessionStorage.getItem(`company_${companyId}`);
+    }
+    return company;
+  }, [currentCompany, companyId]);
+
+  const fetchEmployees = useCallback(async () => {
+    const company = getCompanyName();
+    if (!company) throw new Error('Company is required');
+    let apiUrl = `${API_BASE_URL}/admin-users?company=${encodeURIComponent(company)}`;
+    if (String(company).toLowerCase() === 'thrive' && typeof window !== 'undefined') {
+      const pc = sessionStorage.getItem('hrms_payroll_company');
+      if (pc && pc !== 'all') apiUrl += `&payrollCompany=${encodeURIComponent(pc)}`;
+    }
+    const res = await fetch(apiUrl);
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) throw new Error(json?.error || 'Failed to load employees');
+    return Array.isArray(json.users) ? json.users : [];
+  }, [getCompanyName]);
+
+  const fetchAttendance = useCallback(
+    async (dateStr) => {
+      const company = getCompanyName();
+      if (!company) throw new Error('Company is required');
+      const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
+      const qs = new URLSearchParams({ company, date: dateStr });
+      const headers = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+      headers['x-company'] = company;
+      const res = await fetch(`/api/portals/hrms/attendance?${qs}`, { headers });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) throw new Error(json?.error || 'Failed to load attendance');
+      return json.data?.records || json.data?.attendance || [];
+    },
+    [getCompanyName]
+  );
+
+  const fetchInterviews = useCallback(async () => {
+    const company = getCompanyName();
+    if (!company) throw new Error('Company is required');
+    const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
+    const qs = new URLSearchParams({ company });
+    const headers = { 'x-company': company };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`/api/portals/hrms/recruitment/interviews?${qs}`, { headers });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      // fallback empty — some tenants may not have interviews
+      return [];
+    }
+    return json.data?.interviews || json.data || [];
+  }, [getCompanyName]);
+
+  const buildReportRows = useCallback(
+    async (reportId) => {
+      if (reportId === 'attendance') {
+        const dateStr = reportConfig.startDate || ymdLocal();
+        const records = await fetchAttendance(dateStr);
+        return records.map((r) => ({
+          Date: r.date || dateStr,
+          'Employee Name': r.employeeName || r.name || '',
+          'Employee Code': r.biometricId || r.emp_code || r.employeeId || '',
+          Department: r.department || '',
+          'Check In': r.timeIn || r.checkInTime || '',
+          'Check Out': r.timeOut || r.checkOutTime || '',
+          Status: r.status || '',
+          Source: r.source || r.checkInType || '',
+        }));
+      }
+
+      if (reportId === 'candidate-interview') {
+        const interviews = await fetchInterviews();
+        if (!interviews.length) {
+          const company = getCompanyName();
+          const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
+          const qs = new URLSearchParams({ company });
+          const headers = { 'x-company': company };
+          if (token) headers.Authorization = `Bearer ${token}`;
+          const res = await fetch(`/api/portals/hrms/recruitment/candidates?${qs}`, { headers });
+          const json = await res.json().catch(() => null);
+          const candidates = json?.data?.candidates || json?.data || [];
+          return (Array.isArray(candidates) ? candidates : []).map((c) => ({
+            Name: c.name || c.candidateName || '',
+            Email: c.email || '',
+            Phone: c.phone || c.mobile || '',
+            Position: c.position || c.role || c.jobTitle || '',
+            Status: c.status || c.stage || '',
+            Recruiter: c.recruiter || c.recruiterName || '',
+            'Created At': formatDate(c.createdAt || c.submittedAt),
+          }));
+        }
+        return interviews.map((i) => ({
+          Candidate: i.candidateName || i.name || '',
+          Position: i.position || i.role || '',
+          Interviewer: i.interviewer || i.interviewerName || '',
+          Date: formatDate(i.date || i.interviewDate || i.scheduledAt),
+          Status: i.status || '',
+          Mode: i.mode || i.type || '',
+          Feedback: i.feedback || '',
+        }));
+      }
+
+      if (reportId === 'office-policy') {
+        return [
+          {
+            Info: 'Office policy acknowledgment data is not stored in a dedicated collection yet.',
+            Note: 'Export will be available when policy tracking is enabled.',
+          },
+        ];
+      }
+
+      const users = await fetchEmployees();
+      const activeUsers = users.filter((u) => u.isActive !== false && u.active !== false);
+
+      const filterByDept = (list) => {
+        if (!reportConfig.department || reportConfig.department === 'all') return list;
+        return list.filter(
+          (u) => String(u.department || '').toLowerCase() === String(reportConfig.department).toLowerCase()
+        );
+      };
+
+      const list = filterByDept(activeUsers);
+
+      switch (reportId) {
+        case 'birthday': {
+          const month = new Date().getMonth();
+          const withDob = list
+            .map((u) => ({
+              'Employee Name': u.name || '',
+              'Employee ID': u.employeeId || '',
+              Department: u.department || '',
+              'Date of Birth': formatDate(u.dateOfBirth),
+              Email: u.email || '',
+              Phone: u.phone || u.mobile || '',
+            }))
+            .filter((r) => r['Date of Birth']);
+          // Prefer current-month birthdays first, then all with DOB
+          const thisMonth = withDob.filter((r) => {
+            const d = list.find((u) => (u.name || '') === r['Employee Name'])?.dateOfBirth;
+            if (!d) return false;
+            return new Date(d).getMonth() === month;
+          });
+          return thisMonth.length ? thisMonth : withDob;
+        }
+        case 'contact':
+          return list.map((u) => ({
+            'Employee Name': u.name || '',
+            'Employee ID': u.employeeId || '',
+            Email: u.email || '',
+            Phone: u.phone || u.mobile || '',
+            Department: u.department || '',
+            Designation: u.jobTitle || u.designation || '',
+            Location: u.location || '',
+          }));
+        case 'id-card':
+          return list.map((u) => ({
+            'Employee Name': u.name || '',
+            'Employee ID': u.employeeId || '',
+            'Emp Code': u.emp_code || '',
+            'Card No': u.card_no || '',
+            Department: u.department || '',
+            Designation: u.jobTitle || u.designation || '',
+            Company: u.company || '',
+          }));
+        case 'department': {
+          const counts = new Map();
+          list.forEach((u) => {
+            const d = u.department || 'Unassigned';
+            counts.set(d, (counts.get(d) || 0) + 1);
+          });
+          const summary = Array.from(counts.entries()).map(([Department, Count]) => ({
+            Department,
+            'Employee Count': Count,
+          }));
+          return summary.length ? summary : [{ Department: '—', 'Employee Count': 0 }];
+        }
+        case 'insurance':
+          return list.map((u) => ({
+            'Employee Name': u.name || '',
+            'Employee ID': u.employeeId || '',
+            Department: u.department || '',
+            'Blood Group': u.bloodGroup || '',
+            'Date of Birth': formatDate(u.dateOfBirth),
+            Gender: u.gender || '',
+            Email: u.email || '',
+            Phone: u.phone || u.mobile || '',
+          }));
+        case 'all-employee':
+          return list.map((u) => ({
+            Name: u.name || '',
+            'Employee ID': u.employeeId || '',
+            'Emp Code': u.emp_code || '',
+            Email: u.email || '',
+            Phone: u.phone || u.mobile || '',
+            Department: u.department || '',
+            Designation: u.jobTitle || u.designation || '',
+            Location: u.location || '',
+            'Joining Date': formatDate(u.joiningDate),
+            'Date of Birth': formatDate(u.dateOfBirth),
+            Gender: u.gender || '',
+            'Blood Group': u.bloodGroup || '',
+            'Payroll Company': u.payrollCompany || '',
+            Status: u.isActive === false || u.active === false ? 'Inactive' : 'Active',
+          }));
+        case 'tenure':
+          return list.map((u) => ({
+            'Employee Name': u.name || '',
+            'Employee ID': u.employeeId || '',
+            Department: u.department || '',
+            'Joining Date': formatDate(u.joiningDate || u.createdAt),
+            Tenure: calcTenure(u.joiningDate || u.createdAt),
+            Status: u.isActive === false || u.active === false ? 'Inactive' : 'Active',
+          }));
+        case 'new-joining': {
+          const cutoff = new Date();
+          cutoff.setDate(cutoff.getDate() - 90);
+          return list
+            .filter((u) => {
+              const jd = u.joiningDate || u.createdAt;
+              if (!jd) return false;
+              const d = new Date(jd);
+              return !Number.isNaN(d.getTime()) && d >= cutoff;
+            })
+            .map((u) => ({
+              'Employee Name': u.name || '',
+              'Employee ID': u.employeeId || '',
+              Email: u.email || '',
+              Department: u.department || '',
+              Designation: u.jobTitle || u.designation || '',
+              'Joining Date': formatDate(u.joiningDate || u.createdAt),
+              Location: u.location || '',
+            }));
+        }
+        default:
+          throw new Error('Unknown report type');
+      }
+    },
+    [fetchEmployees, fetchAttendance, fetchInterviews, getCompanyName, reportConfig]
+  );
+
+  const runDownload = useCallback(
+    async (reportId, format) => {
+      const report = reportTypes.find((r) => r.id === reportId);
+      if (!report) return;
+      setDownloadingId(`${reportId}-${format}`);
+      try {
+        const rows = await buildReportRows(reportId);
+        const stamp = ymdLocal();
+        const base = `${report.name.replace(/\s+/g, '_')}_${stamp}`;
+        if (format === 'xlsx') {
+          downloadExcel(rows, report.name, `${base}.xlsx`);
+        } else {
+          downloadPdfPrint(rows, report.name);
+        }
+        toast.success(`${report.name} ready (${format.toUpperCase()})`);
+      } catch (e) {
+        toast.error(e.message || 'Download failed');
+      } finally {
+        setDownloadingId(null);
+      }
+    },
+    [buildReportRows, toast]
+  );
+
   const handleDownload = (reportId, format) => {
-    const report = allReportDefinitions.find(r => r.id === reportId);
-    alert(`Downloading ${report?.name} as ${format.toUpperCase()}...\n(Simulated download)`);
+    runDownload(reportId, format);
   };
 
-  const handleSend = (reportId, format) => {
-    const report = allReportDefinitions.find(r => r.id === reportId);
-    alert(`${report?.name} (${format.toUpperCase()}) sent via email!\n(Simulated email)`);
-  };
-
-  const handleZipDownload = (reportName) => {
-    alert(`Packaging ${reportName} receipts as ZIP...\n(Simulated download)`);
+  const handleSend = () => {
+    toast.info('Email send is not configured yet. Please download the report and share manually.');
   };
 
   const handleConfigure = (reportId) => {
@@ -225,46 +486,50 @@ export default function ReportsPage() {
     setIsConfigModalOpen(true);
   };
 
-  const handleGenerateReport = () => {
-    const report = allReportDefinitions.find(r => r.id === selectedReport);
-    alert(`Generating ${report?.name} with configured settings...\n\nDate Range: ${reportConfig.dateRange}\nDepartment: ${reportConfig.department}\nStatus: ${reportConfig.status}\nFormat: ${reportConfig.format.toUpperCase()}`);
+  const handleGenerateReport = async () => {
+    if (!selectedReport) return;
+    await runDownload(selectedReport, reportConfig.format || 'xlsx');
     setIsConfigModalOpen(false);
   };
 
+  const kpiCards = useMemo(
+    () => [
+      {
+        title: 'Available Report Types',
+        value: reportTypes.length,
+        icon: FileText,
+        gradient: 'from-blue-600 via-indigo-600 to-blue-700',
+        shadow: 'shadow-blue-500/30',
+      },
+      {
+        title: 'Export Formats',
+        value: 'Excel + PDF',
+        icon: Download,
+        gradient: 'from-green-600 via-emerald-600 to-green-700',
+        shadow: 'shadow-green-500/30',
+      },
+      {
+        title: 'Data Source',
+        value: 'Live HRMS',
+        icon: FileCheck,
+        gradient: 'from-purple-600 via-violet-600 to-purple-700',
+        shadow: 'shadow-purple-500/30',
+      },
+      {
+        title: 'Company',
+        value: getCompanyName() || '—',
+        icon: Calendar,
+        gradient: 'from-orange-600 via-amber-600 to-orange-700',
+        shadow: 'shadow-orange-500/30',
+      },
+    ],
+    [getCompanyName]
+  );
+
   return (
     <div className="space-y-6">
-      {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-        {[
-          {
-            title: 'Total Reports Generated',
-            value: mockKPIs.totalReportsGenerated,
-            icon: FileText,
-            gradient: 'from-blue-600 via-indigo-600 to-blue-700',
-            shadow: 'shadow-blue-500/30',
-          },
-          {
-            title: 'Reports Downloaded Today',
-            value: mockKPIs.reportsDownloadedToday,
-            icon: Download,
-            gradient: 'from-green-600 via-emerald-600 to-green-700',
-            shadow: 'shadow-green-500/30',
-          },
-          {
-            title: 'Active Report Types',
-            value: mockKPIs.activeReportTypes,
-            icon: FileCheck,
-            gradient: 'from-purple-600 via-violet-600 to-purple-700',
-            shadow: 'shadow-purple-500/30',
-          },
-          {
-            title: 'Scheduled Reports',
-            value: mockKPIs.scheduledReports,
-            icon: Calendar,
-            gradient: 'from-orange-600 via-amber-600 to-orange-700',
-            shadow: 'shadow-orange-500/30',
-          },
-        ].map((kpi, index) => {
+        {kpiCards.map((kpi, index) => {
           const Icon = kpi.icon;
           return (
             <div
@@ -273,81 +538,85 @@ export default function ReportsPage() {
             >
               <div className={`absolute inset-0 bg-gradient-to-br ${kpi.gradient} opacity-100`} />
               <div className="absolute inset-0 bg-gradient-to-t from-black/20 via-transparent to-transparent" />
-              
               <div className="relative z-10 p-4 lg:p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="bg-white/20 p-2.5 rounded-lg backdrop-blur-sm flex-shrink-0 shadow-lg">
                     <Icon className="h-5 w-5 text-white" />
                   </div>
-                  
                   <div className="flex-1 min-w-0">
                     <p className="text-[11px] font-semibold text-white/90 mb-2 uppercase tracking-wide truncate">
                       {kpi.title}
                     </p>
-                    <h3 className="text-2xl lg:text-3xl font-bold text-white leading-tight drop-shadow-sm">
+                    <h3 className="text-2xl lg:text-3xl font-bold text-white leading-tight drop-shadow-sm truncate">
                       {kpi.value}
                     </h3>
                   </div>
                 </div>
               </div>
-              
-              <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2" />
-              <div className="absolute bottom-0 left-0 w-24 h-24 bg-white/5 rounded-full blur-2xl translate-y-1/2 -translate-x-1/2" />
             </div>
           );
         })}
       </div>
 
-      {/* Standard Reports Section */}
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-2xl font-bold">Standard Reports</h2>
-            <p className="text-sm text-muted-foreground mt-1">
-              Generate comprehensive reports for employee data, attendance, and organizational insights.
-            </p>
-          </div>
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">Standard Reports</h2>
+          <p className="text-sm text-slate-600 mt-1">
+            Downloads use live employee / attendance / recruitment data. Excel saves a file; PDF opens a print view.
+          </p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {reportTypes.map((report) => {
             const Icon = report.icon;
+            const busyPdf = downloadingId === `${report.id}-pdf`;
+            const busyXlsx = downloadingId === `${report.id}-xlsx`;
             return (
               <Card
                 key={report.id}
-                className="hover:shadow-xl hover:-translate-y-1 transition-all duration-300 group cursor-pointer border-2 hover:border-opacity-50 p-0 overflow-hidden"
+                className="hover:shadow-xl hover:-translate-y-1 transition-all duration-300 group border-2 p-0 overflow-hidden"
               >
-                <div className={`p-6 transition-all duration-300 rounded-lg group-hover:bg-gradient-to-br ${report.gradient} group-hover:bg-opacity-90`}>
+                <div
+                  className={`p-6 transition-all duration-300 rounded-lg group-hover:bg-gradient-to-br ${report.gradient} group-hover:bg-opacity-90`}
+                >
                   <div className="flex items-start gap-4 mb-4">
-                    <div className={`p-3 rounded-lg bg-gradient-to-br ${report.gradient} ${report.shadow} shadow-lg group-hover:bg-white/20 group-hover:backdrop-blur-sm`}>
+                    <div
+                      className={`p-3 rounded-lg bg-gradient-to-br ${report.gradient} ${report.shadow} shadow-lg group-hover:bg-white/20`}
+                    >
                       <Icon className="h-6 w-6 text-white" />
                     </div>
                     <div className="flex-1">
-                      <h3 className="font-semibold text-lg mb-1 group-hover:text-white transition-colors">{report.name}</h3>
-                      <p className="text-sm text-muted-foreground group-hover:text-white/90 transition-colors">{report.description}</p>
+                      <h3 className="font-semibold text-lg mb-1 group-hover:text-white transition-colors">
+                        {report.name}
+                      </h3>
+                      <p className="text-sm text-slate-600 group-hover:text-white/90 transition-colors">
+                        {report.description}
+                      </p>
                     </div>
                   </div>
-                  
+
                   <div className="flex flex-wrap gap-2 mt-4">
                     <Button
                       size="sm"
+                      disabled={Boolean(downloadingId)}
                       onClick={() => handleDownload(report.id, 'pdf')}
-                      className="flex-1 group-hover:bg-white/20 group-hover:text-white group-hover:border-white/30 bg-transparent border border-neutral-300 text-neutral-700 hover:bg-neutral-50"
+                      className="flex-1 bg-transparent border border-neutral-300 text-neutral-700 hover:bg-neutral-50 group-hover:bg-white/20 group-hover:text-white group-hover:border-white/30"
                     >
                       <FileText className="mr-2 h-4 w-4" />
-                      PDF
+                      {busyPdf ? '…' : 'PDF'}
                     </Button>
                     <Button
                       size="sm"
+                      disabled={Boolean(downloadingId)}
                       onClick={() => handleDownload(report.id, 'xlsx')}
-                      className="flex-1 group-hover:bg-white/20 group-hover:text-white group-hover:border-white/30 bg-transparent border border-neutral-300 text-neutral-700 hover:bg-neutral-50"
+                      className="flex-1 bg-transparent border border-neutral-300 text-neutral-700 hover:bg-neutral-50 group-hover:bg-white/20 group-hover:text-white group-hover:border-white/30"
                     >
                       <FileSpreadsheet className="mr-2 h-4 w-4" />
-                      Excel
+                      {busyXlsx ? '…' : 'Excel'}
                     </Button>
                     <Button
                       size="sm"
-                      onClick={() => handleSend(report.id, 'pdf')}
-                      className="flex-1 group-hover:bg-white/20 group-hover:text-white group-hover:border-white/30 bg-transparent border border-neutral-300 text-neutral-700 hover:bg-neutral-50"
+                      onClick={() => handleSend(report.id)}
+                      className="flex-1 bg-transparent border border-neutral-300 text-neutral-700 hover:bg-neutral-50 group-hover:bg-white/20 group-hover:text-white group-hover:border-white/30"
                     >
                       <Mail className="mr-2 h-4 w-4" />
                       Send
@@ -355,7 +624,7 @@ export default function ReportsPage() {
                     <Button
                       size="sm"
                       onClick={() => handleConfigure(report.id)}
-                      className="flex-1 group-hover:bg-white/20 group-hover:text-white group-hover:border-white/30 bg-transparent border border-neutral-300 text-neutral-700 hover:bg-neutral-50"
+                      className="flex-1 bg-transparent border border-neutral-300 text-neutral-700 hover:bg-neutral-50 group-hover:bg-white/20 group-hover:text-white group-hover:border-white/30"
                     >
                       <Settings className="mr-2 h-4 w-4" />
                       Configure
@@ -368,75 +637,17 @@ export default function ReportsPage() {
         </div>
       </div>
 
-      {/* Expense & Reimbursement Reports Section */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-2xl font-bold">Expense & Reimbursement Reports</h2>
-            <p className="text-sm text-muted-foreground mt-1">
-              Export category-wise, employee-wise, and policy violation summaries.
-            </p>
-          </div>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {expenseReportTypes.map((report) => {
-            const Icon = report.icon;
-            return (
-              <Card
-                key={report.id}
-                className="border-2 hover:shadow-xl hover:-translate-y-1 transition-all duration-300 group cursor-pointer hover:border-opacity-50 p-0 overflow-hidden"
-              >
-                <div className={`p-5 space-y-4 rounded-lg transition-all duration-300 group-hover:bg-gradient-to-br ${report.gradient} group-hover:bg-opacity-90`}>
-                  <div className="flex items-start gap-3">
-                    <div className={`p-3 rounded-lg bg-gradient-to-br ${report.gradient} ${report.shadow} group-hover:bg-white/20 group-hover:backdrop-blur-sm`}>
-                      <Icon className="h-5 w-5 text-white" />
-                    </div>
-                    <div>
-                      <h3 className="font-semibold text-lg transition-colors group-hover:text-white">{report.name}</h3>
-                      <p className="text-sm text-muted-foreground transition-colors group-hover:text-white/90">{report.description}</p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => handleDownload(report.id, 'pdf')}
-                      className="flex-1 group-hover:bg-white/20 group-hover:text-white group-hover:border-white/30 bg-transparent border border-neutral-300 text-neutral-700 hover:bg-neutral-50"
-                    >
-                      <FileText className="h-4 w-4 mr-2" />
-                      PDF
-                    </Button>
-                    <Button
-                      size="sm"
-                      onClick={() => handleDownload(report.id, 'xlsx')}
-                      className="flex-1 group-hover:bg-white/20 group-hover:text-white group-hover:border-white/30 bg-transparent border border-neutral-300 text-neutral-700 hover:bg-neutral-50"
-                    >
-                      <FileSpreadsheet className="h-4 w-4 mr-2" />
-                      Excel
-                    </Button>
-                    <Button
-                      size="sm"
-                      onClick={() => handleZipDownload(report.name)}
-                      className="flex-1 group-hover:bg-white/20 group-hover:text-white group-hover:border-white/30 bg-transparent border border-neutral-300 text-neutral-700 hover:bg-neutral-50"
-                    >
-                      <Download className="h-4 w-4 mr-2" />
-                      Receipts ZIP
-                    </Button>
-                  </div>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Configuration Modal */}
       <Modal
         isOpen={isConfigModalOpen}
         onClose={() => {
           setIsConfigModalOpen(false);
           setSelectedReport(null);
         }}
-        title={selectedReport ? `Configure Report - ${allReportDefinitions.find(r => r.id === selectedReport)?.name}` : 'Configure Report'}
+        title={
+          selectedReport
+            ? `Configure Report - ${reportTypes.find((r) => r.id === selectedReport)?.name}`
+            : 'Configure Report'
+        }
         size="md"
         footer={
           <>
@@ -449,90 +660,46 @@ export default function ReportsPage() {
             >
               Cancel
             </Button>
-            <Button onClick={handleGenerateReport} className="bg-blue-600 text-white hover:bg-blue-700">
-              Generate Report
+            <Button
+              onClick={handleGenerateReport}
+              disabled={Boolean(downloadingId)}
+              className="bg-indigo-600 text-white hover:bg-indigo-700"
+            >
+              {downloadingId ? 'Generating…' : 'Generate & Download'}
             </Button>
           </>
         }
       >
         <div className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium mb-2">Date Range</label>
-            <select
-              value={reportConfig.dateRange}
-              onChange={(e) => setReportConfig({ ...reportConfig, dateRange: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl border border-neutral-300 bg-white text-neutral-900 focus:ring-2 focus:border-primary-300 focus:ring-primary-200 transition-all duration-200"
-            >
-              <option value="today">Today</option>
-              <option value="last-week">Last Week</option>
-              <option value="last-month">Last Month</option>
-              <option value="last-quarter">Last Quarter</option>
-              <option value="last-year">Last Year</option>
-              <option value="custom">Custom Range</option>
-            </select>
-          </div>
-          
-          {reportConfig.dateRange === 'custom' && (
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium mb-2">Start Date</label>
-                <Input
-                  type="date"
-                  value={reportConfig.startDate}
-                  onChange={(e) => setReportConfig({ ...reportConfig, startDate: e.target.value })}
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium mb-2">End Date</label>
-                <Input
-                  type="date"
-                  value={reportConfig.endDate}
-                  onChange={(e) => setReportConfig({ ...reportConfig, endDate: e.target.value })}
-                />
-              </div>
+          {selectedReport === 'attendance' ? (
+            <div>
+              <label className="block text-sm font-medium mb-2">Attendance Date</label>
+              <Input
+                type="date"
+                value={reportConfig.startDate || ymdLocal()}
+                onChange={(e) => setReportConfig({ ...reportConfig, startDate: e.target.value })}
+              />
+            </div>
+          ) : (
+            <div>
+              <label className="block text-sm font-medium mb-2">Department filter</label>
+              <Input
+                type="text"
+                placeholder="all or department name"
+                value={reportConfig.department}
+                onChange={(e) => setReportConfig({ ...reportConfig, department: e.target.value })}
+              />
             </div>
           )}
-
-          <div>
-            <label className="block text-sm font-medium mb-2">Department</label>
-            <select
-              value={reportConfig.department}
-              onChange={(e) => setReportConfig({ ...reportConfig, department: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl border border-neutral-300 bg-white text-neutral-900 focus:ring-2 focus:border-primary-300 focus:ring-primary-200 transition-all duration-200"
-            >
-              <option value="all">All Departments</option>
-              <option value="engineering">Engineering</option>
-              <option value="sales">Sales</option>
-              <option value="hr">Human Resources</option>
-              <option value="finance">Finance</option>
-              <option value="marketing">Marketing</option>
-              <option value="operations">Operations</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium mb-2">Status</label>
-            <select
-              value={reportConfig.status}
-              onChange={(e) => setReportConfig({ ...reportConfig, status: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl border border-neutral-300 bg-white text-neutral-900 focus:ring-2 focus:border-primary-300 focus:ring-primary-200 transition-all duration-200"
-            >
-              <option value="all">All Status</option>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-              <option value="on-leave">On Leave</option>
-            </select>
-          </div>
-
           <div>
             <label className="block text-sm font-medium mb-2">Export Format</label>
             <select
               value={reportConfig.format}
               onChange={(e) => setReportConfig({ ...reportConfig, format: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl border border-neutral-300 bg-white text-neutral-900 focus:ring-2 focus:border-primary-300 focus:ring-primary-200 transition-all duration-200"
+              className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm"
             >
-              <option value="pdf">PDF</option>
               <option value="xlsx">Excel (.xlsx)</option>
+              <option value="pdf">PDF (print)</option>
             </select>
           </div>
         </div>

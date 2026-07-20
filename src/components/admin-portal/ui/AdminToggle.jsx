@@ -1,13 +1,14 @@
 'use client';
 
-export function AdminToggle({ checked, onChange, label }) {
+export function AdminToggle({ checked, onChange, label, disabled = false }) {
   return (
-    <label className="flex items-center cursor-pointer">
+    <label className={`flex items-center ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}>
       <div className="relative">
         <input
           type="checkbox"
           className="sr-only"
           checked={checked}
+          disabled={disabled}
           onChange={(e) => onChange(e.target.checked)}
         />
         <div
