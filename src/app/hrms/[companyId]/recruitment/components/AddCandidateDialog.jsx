@@ -44,6 +44,7 @@ const statusOptions = [
   { value: 'Shortlisted', label: 'Shortlisted' },
   { value: 'In Interview', label: 'In Interview' },
   { value: 'Interview Scheduled', label: 'Interview Scheduled' },
+  { value: 'Finalized', label: 'Finalized' },
   { value: 'Hired', label: 'Hired' },
   { value: 'On Hold', label: 'On Hold' },
 ];

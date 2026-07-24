@@ -92,11 +92,25 @@ const Select = forwardRef(({
               WebkitOverflowScrolling: 'touch'
             }}
             onWheel={(e) => {
-              // Stop propagation to prevent modal from scrolling
-              // But allow the dropdown itself to scroll naturally (don't prevent default)
+              // Prevent the modal/page behind from scrolling while
+              // the dropdown list itself scrolls normally.
+              const el = e.currentTarget;
+              const { scrollTop, scrollHeight, clientHeight } = el;
+              const atTop = scrollTop === 0 && e.deltaY < 0;
+              const atBottom = scrollTop + clientHeight >= scrollHeight && e.deltaY > 0;
+              // Only allow default when NOT at a boundary (so the list scrolls).
+              // At boundaries, still prevent default to stop the modal from moving.
+              if (atTop || atBottom) {
+                e.preventDefault();
+              }
               e.stopPropagation();
             }}
             onTouchMove={(e) => {
+              e.stopPropagation();
+            }}
+            onMouseDown={(e) => {
+              // Prevent the dropdown click from bubbling to the modal
+              // which could cause focus shifts.
               e.stopPropagation();
             }}
             onClick={(e) => e.stopPropagation()}

@@ -662,6 +662,8 @@ export default function SourcingScreeningPage() {
               <option>New</option>
               <option>Shortlisted</option>
               <option>In Interview</option>
+              <option>Interview Scheduled</option>
+              <option>Finalized</option>
               <option>On Hold</option>
             </select>
             <select
@@ -765,6 +767,8 @@ export default function SourcingScreeningPage() {
                       <option value="New">New</option>
                       <option value="Shortlisted">Shortlisted</option>
                       <option value="In Interview">In Interview</option>
+                      <option value="Interview Scheduled">Interview Scheduled</option>
+                      <option value="Finalized">Finalized</option>
                       <option value="On Hold">On Hold</option>
                     </select>
                   </td>

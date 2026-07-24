@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
+import * as XLSX from 'xlsx';
 import { useCompany } from '@/lib/context/CompanyContext';
 import { useToast } from '@/components/common/Toast';
 import Card from '@/components/common/Card';
 import Button from '@/components/common/Button';
-import { ChevronLeft, ChevronRight, Pencil, RefreshCw, UserCheck, UserX } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Pencil, RefreshCw, UserCheck, UserX } from 'lucide-react';
 
 const MONTH_LABELS = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -72,6 +73,16 @@ export default function LeaveWfhDetailsPage() {
   const [editTarget, setEditTarget] = useState(null); // { employeeId, employeeName, date, code }
   const [editCode, setEditCode] = useState('');
   const [editReason, setEditReason] = useState('');
+
+  const [downloadOpen, setDownloadOpen] = useState(false);
+  const [downloadMode, setDownloadMode] = useState('month'); // 'month' | 'date'
+  const [downloadMonth, setDownloadMonth] = useState(
+    view !== 'yearly' ? view : now.getMonth() + 1
+  );
+  const [downloadDate, setDownloadDate] = useState(
+    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  );
+  const [downloading, setDownloading] = useState(false);
 
   const getCompanyName = () => {
     let company = currentCompany?.name;
@@ -248,6 +259,157 @@ export default function LeaveWfhDetailsPage() {
     }
   };
 
+  const fetchMonthlySnapshot = useCallback(
+    async (month) => {
+      const company = getCompanyName();
+      if (!company) throw new Error('Company is required');
+      const qs = new URLSearchParams({
+        company,
+        year: String(year),
+        month: String(month),
+      });
+      const res = await fetch(`/api/portals/hrms/leave-wfh-details?${qs}`, {
+        headers: authHeaders(company),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || 'Failed to load monthly details');
+      }
+      return json.data;
+    },
+    [year, authHeaders, currentCompany, companyId]
+  );
+
+  const openDownloadModal = () => {
+    const defaultMonth = view !== 'yearly' ? view : new Date().getMonth() + 1;
+    const daysInMonth = new Date(year, defaultMonth, 0).getDate();
+    const day = Math.min(new Date().getDate(), daysInMonth);
+    setDownloadMode('month');
+    setDownloadMonth(defaultMonth);
+    setDownloadDate(
+      `${year}-${String(defaultMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    );
+    setDownloadOpen(true);
+  };
+
+  const handleDownloadExcel = async () => {
+    setDownloading(true);
+    try {
+      let month = Number(downloadMonth);
+      let targetDate = null;
+
+      if (downloadMode === 'date') {
+        if (!downloadDate) {
+          throw new Error('Please select a date');
+        }
+        const parsed = new Date(`${downloadDate}T00:00:00`);
+        if (Number.isNaN(parsed.getTime())) {
+          throw new Error('Invalid date');
+        }
+        if (parsed.getFullYear() !== year) {
+          throw new Error(`Selected date must be in year ${year}`);
+        }
+        month = parsed.getMonth() + 1;
+        targetDate = downloadDate;
+      }
+
+      if (!month || month < 1 || month > 12) {
+        throw new Error('Please select a valid month');
+      }
+
+      // Reuse already-loaded month data when possible
+      let data =
+        view === month && monthlyData?.year === year && monthlyData?.month === month
+          ? monthlyData
+          : null;
+      if (!data) {
+        data = await fetchMonthlySnapshot(month);
+      }
+
+      const days = data?.days || [];
+      const rows = filterByRosterAndSearch(data?.rows || []);
+      if (rows.length === 0) {
+        throw new Error('No employees found for selected filter');
+      }
+
+      let excelData = [];
+      let sheetName = '';
+      let filename = '';
+
+      if (downloadMode === 'date') {
+        const dayInfo = days.find((d) => d.date === targetDate);
+        if (!dayInfo) {
+          throw new Error('Selected date is not in that month');
+        }
+        excelData = rows.map((row, idx) => {
+          const cell = row.cells?.[targetDate];
+          const status = cell?.display ?? (dayInfo.isWeekend ? '' : '-');
+          return {
+            'S.No': idx + 1,
+            'Employee Code': row.employeeCode || 'NA',
+            'Employee Name': row.employeeName || '',
+            Date: targetDate,
+            Status: status || (dayInfo.isWeekend ? 'Weekend' : '-'),
+            L: displayNum(row.summary?.L),
+            HD: displayNum(row.summary?.HD),
+            SL: displayNum(row.summary?.SL),
+            WFH: displayNum(row.summary?.WFH),
+            HDWFH: displayNum(row.summary?.HDWFH),
+            'Total Leaves': displayNum(row.summary?.totalLeaves),
+            'Total WFH': displayNum(row.summary?.totalWfh),
+            'Bal Leave': displayNum(row.balanceLeaves),
+            'Bal WFH': displayNum(row.balanceWfh),
+          };
+        });
+        sheetName = `Date_${targetDate}`;
+        filename = `Leave_WFH_${targetDate}_${rosterTab}.xlsx`;
+      } else {
+        excelData = rows.map((row, idx) => {
+          const item = {
+            'S.No': idx + 1,
+            'Employee Code': row.employeeCode || 'NA',
+            'Employee Name': row.employeeName || '',
+          };
+          days.forEach((d) => {
+            const cell = row.cells?.[d.date];
+            const status = cell?.display ?? (d.isWeekend ? '' : '-');
+            item[`${d.day} (${d.weekdayLabel})`] = d.isWeekend ? '' : status;
+          });
+          item.L = displayNum(row.summary?.L);
+          item.HD = displayNum(row.summary?.HD);
+          item.SL = displayNum(row.summary?.SL);
+          item.WFH = displayNum(row.summary?.WFH);
+          item.HDWFH = displayNum(row.summary?.HDWFH);
+          item['Total Leaves'] = displayNum(row.summary?.totalLeaves);
+          item['Total WFH'] = displayNum(row.summary?.totalWfh);
+          item['Bal Leave'] = displayNum(row.balanceLeaves);
+          item['Bal WFH'] = displayNum(row.balanceWfh);
+          return item;
+        });
+        const monthLabel = MONTH_LABELS[month - 1];
+        sheetName = `${monthLabel}_${year}`;
+        filename = `Leave_WFH_${monthLabel}_${year}_${rosterTab}.xlsx`;
+      }
+
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet(excelData);
+      const keys = Object.keys(excelData[0] || {});
+      ws['!cols'] = keys.map((k) => ({
+        wch: Math.min(28, Math.max(8, String(k).length + 2)),
+      }));
+      XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
+      XLSX.writeFile(wb, filename);
+
+      toast.success('Excel downloaded successfully');
+      setDownloadOpen(false);
+    } catch (e) {
+      console.error('Leave/WFH excel export error:', e);
+      toast.error(e.message || 'Failed to download Excel');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   const tabItems = useMemo(
     () => [
       { id: 'yearly', label: 'Yearly Summary' },
@@ -304,6 +466,14 @@ export default function LeaveWfhDetailsPage() {
             placeholder="Search employee…"
             className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:ring-2 focus:ring-slate-300 w-44"
           />
+          <Button
+            type="button"
+            onClick={openDownloadModal}
+            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl inline-flex items-center gap-2"
+          >
+            <Download className="w-4 h-4" />
+            Download Excel
+          </Button>
           <Button
             type="button"
             onClick={load}
@@ -682,6 +852,97 @@ export default function LeaveWfhDetailsPage() {
                 className="bg-indigo-600 text-white hover:bg-indigo-700"
               >
                 {editSaving ? 'Saving…' : 'Save'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Excel download modal */}
+      {downloadOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100">
+              <h3 className="text-base font-semibold text-slate-900">Download Excel</h3>
+              <p className="text-sm text-slate-600 mt-1">
+                Export Leave & WFH data for {year} ({rosterTab === 'ex' ? 'Ex-employees' : 'Current employees'})
+              </p>
+            </div>
+            <div className="px-5 py-4 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">Download type</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDownloadMode('month')}
+                    className={`h-10 rounded-xl border text-sm font-medium transition-colors ${
+                      downloadMode === 'month'
+                        ? 'bg-indigo-50 border-indigo-300 text-indigo-800'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Complete month
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDownloadMode('date')}
+                    className={`h-10 rounded-xl border text-sm font-medium transition-colors ${
+                      downloadMode === 'date'
+                        ? 'bg-indigo-50 border-indigo-300 text-indigo-800'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Particular date
+                  </button>
+                </div>
+              </div>
+
+              {downloadMode === 'month' ? (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1.5">Month</label>
+                  <select
+                    value={downloadMonth}
+                    onChange={(e) => setDownloadMonth(Number(e.target.value))}
+                    className="w-full h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:ring-2 focus:ring-slate-300"
+                  >
+                    {MONTH_LABELS.map((label, i) => (
+                      <option key={label} value={i + 1}>
+                        {label} {year}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1.5">Date</label>
+                  <input
+                    type="date"
+                    value={downloadDate}
+                    min={`${year}-01-01`}
+                    max={`${year}-12-31`}
+                    onChange={(e) => setDownloadDate(e.target.value)}
+                    className="w-full h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:ring-2 focus:ring-slate-300"
+                  />
+                </div>
+              )}
+            </div>
+            <div className="px-5 py-4 border-t border-slate-100 flex justify-end gap-2 bg-slate-50">
+              <Button
+                type="button"
+                onClick={() => setDownloadOpen(false)}
+                disabled={downloading}
+                className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={handleDownloadExcel}
+                disabled={downloading}
+                className="bg-indigo-600 text-white hover:bg-indigo-700 inline-flex items-center gap-2"
+              >
+                <Download className="w-4 h-4" />
+                {downloading ? 'Downloading…' : 'Download'}
               </Button>
             </div>
           </div>

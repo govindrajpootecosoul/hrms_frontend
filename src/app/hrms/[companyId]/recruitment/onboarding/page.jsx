@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import { useCompany } from '@/lib/context/CompanyContext';
 import { 
@@ -21,12 +21,15 @@ export default function OnboardingPage() {
   const params = useParams();
   const companyId = params.companyId;
   const { currentCompany } = useCompany();
+  const hasLoadedOnceRef = useRef(false);
   
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All Status');
   const [stageFilter, setStageFilter] = useState('All Stages');
   const [recruiterFilter, setRecruiterFilter] = useState('All Recruiters');
   const [loading, setLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [candidates, setCandidates] = useState([]);
   const [kpiCards, setKpiCards] = useState([]);
   const [hrList, setHrList] = useState(['All Recruiters']);
@@ -36,11 +39,23 @@ export default function OnboardingPage() {
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [viewingCandidate, setViewingCandidate] = useState(null);
 
+  // Debounce search input to avoid remount/focus loss on every keypress
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
   // Fetch onboarding candidates data
   useEffect(() => {
     const fetchCandidates = async () => {
       try {
-        setLoading(true);
+        if (!hasLoadedOnceRef.current) {
+          setLoading(true);
+        } else {
+          setIsRefreshing(true);
+        }
         const token = localStorage.getItem('auth_token');
         
         // Get company name - prioritize multiple sources for faster loading
@@ -91,8 +106,8 @@ export default function OnboardingPage() {
         if (recruiterFilter && recruiterFilter !== 'All Recruiters') {
           params.append('recruiter', recruiterFilter);
         }
-        if (searchQuery) {
-          params.append('search', searchQuery);
+        if (debouncedSearchQuery) {
+          params.append('search', debouncedSearchQuery);
         }
 
         const headers = {
@@ -156,11 +171,13 @@ export default function OnboardingPage() {
         console.error('Fetch onboarding candidates error:', err);
       } finally {
         setLoading(false);
+        setIsRefreshing(false);
+        hasLoadedOnceRef.current = true;
       }
     };
 
     fetchCandidates();
-  }, [companyId, currentCompany, statusFilter, stageFilter, recruiterFilter, searchQuery, refreshTrigger]);
+  }, [companyId, currentCompany, statusFilter, stageFilter, recruiterFilter, debouncedSearchQuery, refreshTrigger]);
 
   // Get company name helper
   const getCompanyName = () => {
@@ -541,6 +558,9 @@ export default function OnboardingPage() {
                 className="w-full h-10 pl-10 pr-4 border border-slate-200 rounded-xl bg-white text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-300"
               />
             </div>
+            {isRefreshing && (
+              <div className="mt-1 text-xs text-slate-500">Updating results...</div>
+            )}
           </div>
           <div className="flex gap-2 flex-wrap items-center">
             <select
