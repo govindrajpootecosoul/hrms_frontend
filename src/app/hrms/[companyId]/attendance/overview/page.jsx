@@ -286,7 +286,7 @@ const AttendanceOverviewPage = () => {
       const blob = await res.blob();
       const cd = res.headers.get('content-disposition') || '';
       const m = cd.match(/filename="([^"]+)"/i);
-      const filename = m?.[1] || `biometric_attendance_${bioStartDate}_to_${bioEndDate}.csv`;
+      const filename = m?.[1] || `biometric_attendance_${bioStartDate}_to_${bioEndDate}.xlsx`;
 
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -332,54 +332,6 @@ const AttendanceOverviewPage = () => {
 
   const handleExportAttendance = () => {
     toast.success('Attendance data exported successfully');
-  };
-
-  const handleDownloadCurrentList = () => {
-    try {
-      const dataToExport = filteredAttendance;
-      if (!dataToExport || dataToExport.length === 0) {
-        toast.error('No data to export');
-        return;
-      }
-
-      const excelData = dataToExport.map((row, index) => ({
-        'S.No': index + 1,
-        'Employee Code': row.biometricId || '--',
-        'Employee Name': row.employeeName || '--',
-        'Department': row.department || '--',
-        'Date': row.date || '--',
-        'Check-in': row.timeIn || '--:--',
-        'Check-out': row.timeOut || '--:--',
-        'Check-in Type': row.source ? String(row.source) : '--',
-        'Total Hours': calculateHours(row.timeIn, row.timeOut),
-        'Status': row.isLate ? 'Late' : (row.status === 'present' ? 'Present' : row.status === 'absent' ? 'Absent' : row.status === 'on-leave' ? 'On Leave' : row.status === 'wfh' ? 'WFH' : (row.status || '--')),
-      }));
-
-      const wb = XLSX.utils.book_new();
-      const ws = XLSX.utils.json_to_sheet(excelData);
-      ws['!cols'] = [
-        { wch: 8 },
-        { wch: 16 },
-        { wch: 24 },
-        { wch: 22 },
-        { wch: 14 },
-        { wch: 10 },
-        { wch: 10 },
-        { wch: 14 },
-        { wch: 12 },
-        { wch: 12 },
-      ];
-      XLSX.utils.book_append_sheet(wb, ws, 'Attendance');
-
-      const safePeriod = String(filterPeriod || 'daily');
-      const safeDate = String(baseDate || getLocalDateYyyyMmDd());
-      const filename = `attendance_log_${safePeriod}_${safeDate}.xlsx`;
-      XLSX.writeFile(wb, filename);
-      toast.success('List downloaded');
-    } catch (e) {
-      console.error('Download list error:', e);
-      toast.error('Failed to download list');
-    }
   };
 
   // Stats are now fetched from backend, no need to calculate
@@ -972,15 +924,6 @@ const AttendanceOverviewPage = () => {
             </select>
             <div className="flex items-center gap-2 flex-none ml-auto">
               <Button
-                className="bg-white border border-slate-200 text-indigo-700 hover:bg-slate-50 p-2 rounded-xl"
-                icon={<Download className="w-4 h-4" />}
-                onClick={handleDownloadCurrentList}
-                aria-label="Download List"
-                title="Download List"
-              >
-                <span className="sr-only">Download List</span>
-              </Button>
-              <Button
                 className="bg-white border border-slate-200 text-indigo-700 hover:bg-slate-50 rounded-xl"
                 onClick={() => setShowBiometricExport(true)}
               >
@@ -1150,7 +1093,7 @@ const AttendanceOverviewPage = () => {
               Cancel
             </Button>
             <Button className="bg-blue-600 text-white hover:bg-blue-700" onClick={downloadBiometricCsv}>
-              Download CSV
+              Download Excel
             </Button>
           </div>
         </div>
