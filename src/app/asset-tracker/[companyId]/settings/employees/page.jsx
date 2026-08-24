@@ -11,7 +11,7 @@ import Button from '@/components/common/Button';
 import Input from '@/components/common/Input';
 import Modal from '@/components/common/Modal';
 import Card from '@/components/common/Card';
-import { API_BASE_URL } from '@/lib/utils/constants';
+import { fetchMergedAssetPortalEmployees } from '@/lib/portals/asset-tracker/employees';
 
 const EmployeesSettingsPage = () => {
   const params = useParams();
@@ -33,42 +33,25 @@ const EmployeesSettingsPage = () => {
     biometricId: ''
   });
 
-  // Fetch employees from API
+  // Fetch employees from API (Ecosoul + Thrive for Asset Watch)
   useEffect(() => {
     const fetchEmployees = async () => {
       try {
         setLoading(true);
-        // Get selected company from sessionStorage
-        const selectedCompany = typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null;
-        
-        // Build API URL with company filter if available
-        let apiUrl = `${API_BASE_URL}/admin-users`;
-        if (selectedCompany) {
-          apiUrl += `?company=${encodeURIComponent(selectedCompany)}`;
-        }
-        
-        const response = await fetch(apiUrl);
-        const data = await response.json();
-        
-        if (data.success && data.users) {
-          // Transform users to employee format
-          const employeeList = data.users
-            .filter(user => user.active !== false)
-            .map(user => ({
-              id: user.id || user._id,
-              name: user.name || '',
-              email: user.email || '',
-              department: user.department || '',
-              designation: user.designation || '',
-              biometricId: user.employeeId || '',
-              status: user.active !== false ? 'active' : 'inactive',
-              company: user.company || ''
-            }))
-            .sort((a, b) => a.name.localeCompare(b.name));
-          
-          setEmployees(employeeList);
-          console.log(`[EmployeesSettings] Loaded ${employeeList.length} employees${selectedCompany ? ` for company: ${selectedCompany}` : ''}`);
-        }
+        const employeeList = await fetchMergedAssetPortalEmployees();
+        setEmployees(
+          employeeList.map((user) => ({
+            id: user.id,
+            name: user.name || '',
+            email: user.email || '',
+            department: user.department || '',
+            designation: user.designation || '',
+            biometricId: user.employeeId || '',
+            status: user.active !== false ? 'active' : 'inactive',
+            company: user.company || '',
+          }))
+        );
+        console.log(`[EmployeesSettings] Loaded ${employeeList.length} employees (Ecosoul + Thrive)`);
       } catch (error) {
         console.error('Error fetching employees:', error);
         toast.error('Failed to load employees');

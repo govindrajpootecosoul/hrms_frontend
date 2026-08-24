@@ -20,6 +20,7 @@ import { useToast } from '@/components/common/Toast';
 import { API_BASE_URL } from '@/lib/utils/constants';
 import { useAuth } from '@/lib/context/AuthContext';
 import { getCompanyFromEmail } from '@/lib/config/database.config';
+import { fetchMergedAssetPortalEmployees } from '@/lib/portals/asset-tracker/employees';
 
 const AssetTrackerDashboard = () => {
   const params = useParams();
@@ -328,28 +329,16 @@ const AssetTrackerDashboard = () => {
 
       let employeeDepartment = null;
       
-      // If assigning to an employee, fetch their department from users database
+      // If assigning to an employee, fetch their department from merged Ecosoul + Thrive list
       if (employeeName) {
         try {
-          // Get selected company to filter employees
-          const selectedCompany = typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null;
-          
-          // Build API URL with company filter if available
-          let userApiUrl = `${API_BASE_URL}/admin-users`;
-          if (selectedCompany) {
-            userApiUrl += `?company=${encodeURIComponent(selectedCompany)}`;
-          }
-          
-          const userRes = await fetch(userApiUrl);
-          const userData = await userRes.json();
-          if (userData.success && userData.users) {
-            const employee = userData.users.find(u => u.name === employeeName && u.active !== false);
-            if (employee) {
-              employeeDepartment = employee.department || null;
-              console.log(`[Assign Asset] Employee: ${employeeName}, Department: ${employeeDepartment}`);
-            } else {
-              console.warn(`[Assign Asset] Employee not found: ${employeeName}`);
-            }
+          const employees = await fetchMergedAssetPortalEmployees();
+          const employee = employees.find((u) => u.name === employeeName);
+          if (employee) {
+            employeeDepartment = employee.department || null;
+            console.log(`[Assign Asset] Employee: ${employeeName}, Department: ${employeeDepartment}, Company: ${employee.company}`);
+          } else {
+            console.warn(`[Assign Asset] Employee not found: ${employeeName}`);
           }
         } catch (err) {
           console.error('Error fetching employee department:', err);

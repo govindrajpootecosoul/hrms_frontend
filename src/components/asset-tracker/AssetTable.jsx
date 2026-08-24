@@ -8,7 +8,7 @@ import Badge from '@/components/common/Badge';
 import Modal from '@/components/common/Modal';
 import Button from '@/components/common/Button';
 import EmployeeSelect from '@/components/common/EmployeeSelect';
-import { API_BASE_URL } from '@/lib/utils/constants';
+import { fetchMergedAssetPortalEmployees } from '@/lib/portals/asset-tracker/employees';
 
 const AssetTable = ({
   assets = [],
@@ -121,35 +121,13 @@ const AssetTable = ({
     { value: 'Furniture', label: 'Furniture' },
   ];
 
-  // Fetch employees from API on mount
+  // Fetch employees from API on mount (Ecosoul + Thrive for Asset Watch)
   useEffect(() => {
     const fetchEmployees = async () => {
       try {
-        // Get selected company from sessionStorage
-        const selectedCompany = typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null;
-        
-        // Build API URL with company filter if available
-        let apiUrl = `${API_BASE_URL}/admin-users`;
-        if (selectedCompany) {
-          apiUrl += `?company=${encodeURIComponent(selectedCompany)}`;
-        }
-        
-        const response = await fetch(apiUrl);
-        const data = await response.json();
-        if (data.success && data.users) {
-          const employeeList = data.users
-            .filter(user => user.active !== false)
-            .map(user => ({
-              id: user.id || user._id,
-              name: user.name || '',
-              email: user.email || '',
-              employeeId: user.employeeId || '',
-              department: user.department || ''
-            }))
-            .sort((a, b) => a.name.localeCompare(b.name));
-          setAllEmployees(employeeList);
-          console.log(`[AssetTable] Loaded ${employeeList.length} employees${selectedCompany ? ` for company: ${selectedCompany}` : ''}`);
-        }
+        const employeeList = await fetchMergedAssetPortalEmployees();
+        setAllEmployees(employeeList);
+        console.log(`[AssetTable] Loaded ${employeeList.length} employees (Ecosoul + Thrive)`);
       } catch (error) {
         console.error('Error fetching employees:', error);
         // Fallback to prop employees if API fails
@@ -200,32 +178,17 @@ const AssetTable = ({
 
   const [departments, setDepartments] = useState([]);
 
-  // Fetch unique departments from users
+  // Fetch unique departments from merged Ecosoul + Thrive employees
   useEffect(() => {
     const fetchDepartments = async () => {
       try {
-        // Get selected company from sessionStorage
-        const selectedCompany = typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null;
-        
-        // Build API URL with company filter if available
-        let apiUrl = `${API_BASE_URL}/admin-users`;
-        if (selectedCompany) {
-          apiUrl += `?company=${encodeURIComponent(selectedCompany)}`;
-        }
-        
-        const response = await fetch(apiUrl);
-        const data = await response.json();
-        if (data.success && data.users) {
-          // Get unique departments from users
-          const uniqueDepartments = [...new Set(
-            data.users
-              .filter(user => user.active !== false && user.department)
-              .map(user => user.department)
-              .filter(Boolean)
-          )].sort();
-          
-          setDepartments(uniqueDepartments);
-        }
+        const employees = await fetchMergedAssetPortalEmployees();
+        const uniqueDepartments = [...new Set(
+          employees
+            .map((user) => user.department)
+            .filter(Boolean)
+        )].sort();
+        setDepartments(uniqueDepartments);
       } catch (error) {
         console.error('Error fetching departments:', error);
         // Fallback to default departments

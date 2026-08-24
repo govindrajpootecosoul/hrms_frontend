@@ -13,6 +13,7 @@ import Modal from '@/components/common/Modal';
 import Button from '@/components/common/Button';
 import { API_BASE_URL } from '@/lib/utils/constants';
 import { getCompanyFromEmail } from '@/lib/config/database.config';
+import { fetchMergedAssetPortalEmployees } from '@/lib/portals/asset-tracker/employees';
 
 const AssetsPage = () => {
   const params = useParams();
@@ -374,19 +375,16 @@ const AssetsPage = () => {
 
       let employeeDepartment = null;
       
-      // If assigning to an employee, fetch their department from users database
+      // If assigning to an employee, fetch their department from merged Ecosoul + Thrive list
       if (employeeName) {
         try {
-          const userRes = await fetch(`${API_BASE_URL}/admin-users`);
-          const userData = await userRes.json();
-          if (userData.success && userData.users) {
-            const employee = userData.users.find(u => u.name === employeeName && u.active !== false);
-            if (employee) {
-              employeeDepartment = employee.department || null;
-              console.log(`[Assign Asset] Employee: ${employeeName}, Department: ${employeeDepartment}`);
-            } else {
-              console.warn(`[Assign Asset] Employee not found: ${employeeName}`);
-            }
+          const employees = await fetchMergedAssetPortalEmployees();
+          const employee = employees.find((u) => u.name === employeeName);
+          if (employee) {
+            employeeDepartment = employee.department || null;
+            console.log(`[Assign Asset] Employee: ${employeeName}, Department: ${employeeDepartment}, Company: ${employee.company}`);
+          } else {
+            console.warn(`[Assign Asset] Employee not found: ${employeeName}`);
           }
         } catch (err) {
           console.error('Error fetching employee department:', err);

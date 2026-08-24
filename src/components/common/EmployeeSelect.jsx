@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { Search, ChevronDown, User, X } from 'lucide-react';
-import { API_BASE_URL } from '@/lib/utils/constants';
+import { fetchMergedAssetPortalEmployees } from '@/lib/portals/asset-tracker/employees';
 
 const EmployeeSelect = ({ 
   value = '', 
@@ -53,42 +53,11 @@ const EmployeeSelect = ({
     try {
       setLoading(true);
       setErrorMessage(null);
-      
-      // Get selected company from sessionStorage
-      const selectedCompany = typeof window !== 'undefined' ? sessionStorage.getItem('selectedCompany') : null;
-      
-      // Build API URL with company filter if available
-      let apiUrl = `${API_BASE_URL}/admin-users`;
-      if (selectedCompany) {
-        apiUrl += `?company=${encodeURIComponent(selectedCompany)}`;
-      }
-      
-      const response = await fetch(apiUrl);
-      
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      
-      const data = await response.json();
-      
-      if (data.success && data.users) {
-        // Transform users to employee format
-        const employeeList = data.users
-          .filter(user => user.active !== false) // Only active users
-          .map(user => ({
-            id: user.id || user._id,
-            name: user.name || '',
-            email: user.email || '',
-            employeeId: user.employeeId || '',
-            department: user.department || ''
-          }))
-          .sort((a, b) => a.name.localeCompare(b.name)); // Sort alphabetically
-        
-        setEmployees(employeeList);
-        console.log(`[EmployeeSelect] Loaded ${employeeList.length} employees${selectedCompany ? ` for company: ${selectedCompany}` : ''}`);
-      } else {
-        throw new Error(data.error || 'Failed to fetch employees');
-      }
+
+      // Asset Watch: always show Ecosoul Home + Thrive employees for assignment
+      const employeeList = await fetchMergedAssetPortalEmployees();
+      setEmployees(employeeList);
+      console.log(`[EmployeeSelect] Loaded ${employeeList.length} employees (Ecosoul + Thrive)`);
     } catch (err) {
       console.error('[EmployeeSelect] Error fetching employees:', err);
       setErrorMessage(err.message || 'Failed to load employees');

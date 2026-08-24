@@ -5,7 +5,8 @@ import { useParams } from 'next/navigation';
 import { Calendar, ChevronDown } from 'lucide-react';
 import Button from '@/components/common/Button';
 import EmployeeSelect from '@/components/common/EmployeeSelect';
-import { API_BASE_URL, ASSET_STATUS } from '@/lib/utils/constants';
+import { ASSET_STATUS } from '@/lib/utils/constants';
+import { fetchMergedAssetPortalEmployees } from '@/lib/portals/asset-tracker/employees';
 
 const AssetForm = ({ 
   asset = null, 
@@ -57,16 +58,12 @@ const AssetForm = ({
   const dropdownRefs = useRef({});
   const isEditMode = !!asset;
 
-  // Fetch users data for auto-filling department
+  // Fetch users data for auto-filling department (Ecosoul + Thrive)
   useEffect(() => {
     const fetchUsersData = async () => {
       try {
-        const response = await fetch(`${API_BASE_URL}/admin-users`);
-        const data = await response.json();
-        if (data.success && data.users) {
-          // Store users data for auto-fill department
-          setUsersData(data.users.filter(user => user.active !== false));
-        }
+        const employees = await fetchMergedAssetPortalEmployees();
+        setUsersData(employees);
       } catch (error) {
         console.error('Error fetching users data:', error);
       }
