@@ -14,16 +14,19 @@ import { formatLeaveTypeLabel } from '@/lib/utils/leaveRequestDateWindow';
 const LEAVE_BALANCE_TYPES = [
   { label: 'Leave', key: 'Casual Leave' },
   { label: 'Work From Home', key: 'Work From Home' },
+  { label: 'Maternity Leave', key: 'Maternity Leave', femaleOnly: true },
 ];
 
 const STANDARD_ALLOCATIONS = {
   'Casual Leave': 12,
   'Work From Home': 15,
+  'Maternity Leave': 180,
 };
 
 const defaultBalances = () => ({
   'Casual Leave': 0,
   'Work From Home': 0,
+  'Maternity Leave': 0,
 });
 
 const resolveEmployeeId = (emp) => {
@@ -36,6 +39,22 @@ const resolveEmployeeId = (emp) => {
 };
 
 const normalizeEmployeeIdKey = (id) => String(id || '').trim().toUpperCase();
+
+const isActiveEmployee = (emp) => {
+  if (!emp) return false;
+  if (emp.active === false || emp.isActive === false) return false;
+  const st = String(emp.status || '').trim().toLowerCase();
+  if (['inactive', 'terminated', 'resigned', 'ex'].includes(st)) return false;
+  return true;
+};
+
+const isFemaleEmployee = (empOrGender) => {
+  const gender =
+    typeof empOrGender === 'string' || empOrGender == null
+      ? empOrGender
+      : empOrGender?.gender;
+  return String(gender || '').trim().toLowerCase() === 'female';
+};
 
 export default function AttendanceLeaveBalancePage() {
   const params = useParams();
@@ -54,8 +73,11 @@ export default function AttendanceLeaveBalancePage() {
   const [adjustLoading, setAdjustLoading] = useState(false);
   const [adjustEmployee, setAdjustEmployee] = useState(null);
   const [adjustForm, setAdjustForm] = useState({
-    leaveType: 'Casual Leave',
-    newBalance: '0',
+    balances: {
+      'Casual Leave': '0',
+      'Work From Home': '0',
+      'Maternity Leave': '0',
+    },
     reason: '',
   });
 
@@ -85,11 +107,15 @@ export default function AttendanceLeaveBalancePage() {
       const token = localStorage.getItem('auth_token');
       const params = new URLSearchParams();
       if (company) params.append('company', company);
+      // Leave Balance should only list current employees (hide ex / inactive).
+      params.append('status', 'active');
       const headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}) };
       if (company) headers['x-company'] = company;
       const res = await fetch(`/api/portals/hrms/employees?${params.toString()}`, { headers });
       const json = await res.json().catch(() => null);
-      if (res.ok && json?.success) return json.data?.employees || [];
+      if (res.ok && json?.success) {
+        return (json.data?.employees || []).filter(isActiveEmployee);
+      }
       return [];
     } catch {
       return [];
@@ -176,47 +202,79 @@ export default function AttendanceLeaveBalancePage() {
     return balancesByEmployeeId.get(id) || balancesByEmployeeId.get(normalizeEmployeeIdKey(id)) || defaultBalances();
   };
 
+  const displayBalanceValue = (emp, leaveKey) => {
+    const typeMeta = LEAVE_BALANCE_TYPES.find((t) => t.key === leaveKey);
+    if (typeMeta?.femaleOnly && !isFemaleEmployee(emp)) return null;
+    const employeeId = resolveEmployeeId(emp);
+    const balances = getEmployeeBalances(employeeId);
+    if (leaveKey === 'Maternity Leave' && isFemaleEmployee(emp)) {
+      const raw = balances[leaveKey];
+      return Number(raw ?? 180);
+    }
+    return Number(balances[leaveKey] ?? 0);
+  };
+
   const adjustEmployeeBalances = useMemo(() => {
     const employeeId = String(adjustEmployee?.employeeId || '').trim();
-    return getEmployeeBalances(employeeId);
+    const base = getEmployeeBalances(employeeId);
+    if (isFemaleEmployee(adjustEmployee) && (base['Maternity Leave'] == null || base['Maternity Leave'] === '')) {
+      return { ...base, 'Maternity Leave': 180 };
+    }
+    return base;
   }, [adjustEmployee, balancesByEmployeeId]);
 
-  const adjustLeaveTypes = LEAVE_BALANCE_TYPES;
+  const adjustLeaveTypes = useMemo(() => {
+    return LEAVE_BALANCE_TYPES.filter((t) => !t.femaleOnly || isFemaleEmployee(adjustEmployee));
+  }, [adjustEmployee]);
 
   const openAdjust = (emp) => {
     const employeeId = resolveEmployeeId(emp);
     if (!employeeId) return toast?.error?.('Employee ID not found');
     const balances = getEmployeeBalances(employeeId);
+    const maternity =
+      isFemaleEmployee(emp) && (balances['Maternity Leave'] == null || balances['Maternity Leave'] === '')
+        ? 180
+        : Number(balances['Maternity Leave'] ?? 0);
     setAdjustEmployee({ ...emp, employeeId });
     setAdjustForm({
-      leaveType: 'Casual Leave',
-      newBalance: String(balances['Casual Leave'] ?? 0),
+      balances: {
+        'Casual Leave': String(Number(balances['Casual Leave'] ?? 0)),
+        'Work From Home': String(Number(balances['Work From Home'] ?? 0)),
+        'Maternity Leave': String(maternity),
+      },
       reason: '',
     });
     setAdjustOpen(true);
   };
 
-  const handleAdjustLeaveTypeChange = (leaveType) => {
-    const current = Number(adjustEmployeeBalances[leaveType] ?? 0);
+  const handleAdjustBalanceChange = (leaveKey, value) => {
     setAdjustForm((p) => ({
       ...p,
-      leaveType,
-      newBalance: String(current),
+      balances: {
+        ...p.balances,
+        [leaveKey]: value,
+      },
     }));
   };
 
   const submitAdjust = async () => {
     const employeeId = String(adjustEmployee?.employeeId || '').trim();
     if (!employeeId) return;
-    const leaveType = String(adjustForm.leaveType || '').trim();
-    const targetBalance = Number(adjustForm.newBalance);
-    const currentBalance = Number(adjustEmployeeBalances[leaveType] ?? 0);
-    if (!leaveType) return toast?.error?.('Leave Type is required');
-    if (!Number.isFinite(targetBalance) || targetBalance < 0) {
-      return toast?.error?.('Balance must be a valid non-negative number');
+
+    const changes = [];
+    for (const { key, label } of adjustLeaveTypes) {
+      const targetBalance = Number(adjustForm.balances?.[key]);
+      const currentBalance = Number(adjustEmployeeBalances[key] ?? 0);
+      if (!Number.isFinite(targetBalance) || targetBalance < 0) {
+        return toast?.error?.(`${label} must be a valid non-negative number`);
+      }
+      const delta = Math.trunc(targetBalance) - Math.trunc(currentBalance);
+      if (delta !== 0) changes.push({ leaveType: key, label, delta, targetBalance });
     }
-    const delta = Math.trunc(targetBalance) - Math.trunc(currentBalance);
-    if (delta === 0) return toast?.error?.('No change — balance is already at this value');
+
+    if (!changes.length) {
+      return toast?.error?.('No change — balances are already at these values');
+    }
 
     const company = getCompanyName();
     try {
@@ -230,28 +288,38 @@ export default function AttendanceLeaveBalancePage() {
       };
       if (company) headers['x-company'] = company;
 
-      const res = await fetch(
-        `/api/portals/hrms/leave-balances/${encodeURIComponent(employeeId)}/adjust${qs.toString() ? `?${qs.toString()}` : ''}`,
-        {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            leaveType,
-            delta,
-            reason: adjustForm.reason,
-            performedBy: 'HR Admin',
-          }),
+      const results = [];
+      for (const change of changes) {
+        const res = await fetch(
+          `/api/portals/hrms/leave-balances/${encodeURIComponent(employeeId)}/adjust${qs.toString() ? `?${qs.toString()}` : ''}`,
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              leaveType: change.leaveType,
+              delta: change.delta,
+              reason: adjustForm.reason,
+              performedBy: 'HR Admin',
+            }),
+          }
+        );
+        const json = await res.json().catch(() => null);
+        if (!(res.ok && json?.success)) {
+          toast?.error?.(json?.error || `Failed to update ${change.label}`);
+          await refresh();
+          return;
         }
-      );
-      const json = await res.json().catch(() => null);
-      if (res.ok && json?.success) {
-        toast?.success?.('Leave balance updated');
-        setAdjustOpen(false);
-        setAdjustEmployee(null);
-        await refresh();
-      } else {
-        toast?.error?.(json?.error || 'Failed to update leave balance');
+        results.push(change.label);
       }
+
+      toast?.success?.(
+        results.length === 1
+          ? `${results[0]} updated`
+          : `Updated ${results.join(', ')}`
+      );
+      setAdjustOpen(false);
+      setAdjustEmployee(null);
+      await refresh();
     } catch {
       toast?.error?.('Failed to update leave balance');
     } finally {
@@ -358,13 +426,15 @@ export default function AttendanceLeaveBalancePage() {
         </div>
       ),
     },
-    ...LEAVE_BALANCE_TYPES.map(({ label, key }) => ({
+    ...LEAVE_BALANCE_TYPES.map(({ label, key, femaleOnly }) => ({
       key: `balance_${key.toLowerCase().replace(/\s+/g, '_')}`,
       title: label,
       render: (value, row) => {
-        const employeeId = resolveEmployeeId(row);
-        const balances = getEmployeeBalances(employeeId);
-        return <div className="text-slate-900 font-semibold tabular-nums">{Number(balances[key] ?? 0)}</div>;
+        const display = displayBalanceValue(row, key);
+        if (display == null) {
+          return <div className="text-slate-400 tabular-nums">—</div>;
+        }
+        return <div className="text-slate-900 font-semibold tabular-nums">{display}</div>;
       },
     })),
     {
@@ -520,53 +590,31 @@ export default function AttendanceLeaveBalancePage() {
           ) : null}
 
           <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
-            <p className="text-sm font-medium text-slate-900 mb-3">Current leave balances</p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <p className="text-sm font-medium text-slate-900 mb-1">Current leave balances</p>
+            <p className="text-xs text-slate-500 mb-3">
+              Update any values below, then click Save once to apply all changes.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {adjustLeaveTypes.map(({ label, key }) => (
-                <div
-                  key={key}
-                  className={`rounded-lg border px-3 py-2 ${
-                    adjustForm.leaveType === key
-                      ? 'border-indigo-300 bg-white shadow-sm'
-                      : 'border-slate-200 bg-white/70'
-                  }`}
-                >
-                  <div className="text-[11px] text-slate-500 leading-tight">{label}</div>
-                  <div className="text-base font-semibold text-slate-900 tabular-nums">
-                    {Number(adjustEmployeeBalances[key] ?? 0)}
-                  </div>
+                <div key={key} className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
+                  <label className="block text-[11px] font-medium text-slate-500 leading-tight mb-1.5">
+                    {label}
+                  </label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={adjustForm.balances?.[key] ?? '0'}
+                    onChange={(e) => handleAdjustBalanceChange(key, e.target.value)}
+                    className="text-base font-semibold text-slate-900 tabular-nums"
+                    placeholder="Days"
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Was: {Number(adjustEmployeeBalances[key] ?? 0)}
+                  </p>
                 </div>
               ))}
             </div>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Leave Type *</label>
-            <select
-              value={adjustForm.leaveType}
-              onChange={(e) => handleAdjustLeaveTypeChange(e.target.value)}
-              className="w-full px-4 py-2 border border-neutral-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all duration-200"
-            >
-              {adjustLeaveTypes.map(({ label, key }) => (
-                <option key={key} value={key}>
-                  {label} (current: {Number(adjustEmployeeBalances[key] ?? 0)})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">New balance (days) *</label>
-            <Input
-              type="number"
-              min="0"
-              value={adjustForm.newBalance}
-              onChange={(e) => setAdjustForm((p) => ({ ...p, newBalance: e.target.value }))}
-              placeholder="Enter updated balance"
-            />
-            <p className="text-xs text-slate-500 mt-1">
-              Current: <strong>{Number(adjustEmployeeBalances[adjustForm.leaveType] ?? 0)}</strong> days
-            </p>
           </div>
 
           <div>
@@ -610,13 +658,13 @@ export default function AttendanceLeaveBalancePage() {
           <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 space-y-3">
             <p className="text-sm font-medium text-slate-900">Annual standard allocation (sets absolute values)</p>
             <p className="text-xs text-slate-500">
-              Edit leave days below, then apply to all employees.
+              Edit leave days below, then apply to all employees. Maternity Leave (180) applies to female employees only.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {LEAVE_BALANCE_TYPES.map(({ label, key }) => (
+              {LEAVE_BALANCE_TYPES.map(({ label, key, femaleOnly }) => (
                 <div key={key}>
                   <label className="block text-sm font-medium text-slate-700 mb-1">
-                    {label} *
+                    {label} *{femaleOnly ? ' (females only)' : ''}
                   </label>
                   <Input
                     type="number"

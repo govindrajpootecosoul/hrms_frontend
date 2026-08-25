@@ -97,6 +97,8 @@ function GlassCard({ className = '', children, tone = 'light' }) {
 function LeaveBalanceKpiCard({ loading, leaveBalances = [] }) {
   const leaveDays = resolveLeaveBalance(leaveBalances, 'leave');
   const wfhDays = resolveLeaveBalance(leaveBalances, 'wfh');
+  const maternityDays = resolveLeaveBalance(leaveBalances, 'maternity');
+  const showMaternity = maternityDays != null;
 
   return (
     <div className="group rounded-2xl border border-slate-200/70 bg-white px-4 py-3 shadow-[0_4px_12px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:shadow-md">
@@ -112,6 +114,12 @@ function LeaveBalanceKpiCard({ loading, leaveBalances = [] }) {
             ) : (
               <span className="tabular-nums">
                 {leaveDays} Leave <span className="font-normal text-slate-400">·</span> {wfhDays} WFH
+                {showMaternity ? (
+                  <>
+                    {' '}
+                    <span className="font-normal text-slate-400">·</span> {maternityDays} Maternity
+                  </>
+                ) : null}
               </span>
             )}
           </div>

@@ -1281,6 +1281,66 @@ export default function EmployeesPage() {
     URL.revokeObjectURL(url);
   };
 
+  const parseSortableDate = (val) => {
+    if (!val) return null;
+    const d = new Date(val);
+    return Number.isNaN(d.getTime()) ? null : d.getTime();
+  };
+
+  /** Full employee details Excel (all profile fields) for the active roster tab. */
+  const exportEmployeesExcelComplete = () => {
+    const rows = filteredEmployees || [];
+    const sheetRows = rows.map((e) => ({
+      Status: e?.status || '',
+      'Full Name': e?.name || '',
+      Email: e?.email || '',
+      Phone: e?.phone || '',
+      'Date of Birth': formatCellDate(e?.dateOfBirth),
+      'Actual DOB': formatCellDate(e?.actualDob),
+      Gender: e?.gender || '',
+      "Father's Name": e?.fatherName || '',
+      'Personal Email Id': e?.personalEmail || '',
+      'Marital Status': e?.maritalStatus || '',
+      'Blood Group': e?.bloodGroup || '',
+      'Present Address': e?.presentAddress || '',
+      'Permanent Address': e?.permanentAddress || '',
+      'Work Phone': e?.workPhone || '',
+      'Home Phone': e?.homePhone || '',
+      'Emergency Phone': e?.emergencyPhone || '',
+      'Employee ID': e?.employeeId || '',
+      'Emp Code': e?.emp_code || '',
+      'Card No': e?.card_no || '',
+      'Job Title': e?.jobTitle || '',
+      Department: e?.department || '',
+      Company: e?.company || '',
+      Location: e?.location || '',
+      'Reporting Manager': e?.reportingManager || '',
+      'Joining Date': formatCellDate(e?.joiningDate),
+      'Exit Date': formatCellDate(e?.exitDate),
+      Tenure: e?.tenure || '',
+      Role: e?.role || '',
+      'Has Credential Access': e?.hasCredentialAccess ? 'Yes' : 'No',
+      'Has Subscription Access': e?.hasSubscriptionAccess ? 'Yes' : 'No',
+      'Payroll Company': e?.payrollCompany || '',
+      'Bank Account Number': e?.bankAccount || '',
+      'IFSC Code': e?.ifsc || '',
+      'PAN Number': e?.pan || '',
+      'Aadhaar Number': e?.aadhaar || '',
+      'UAN Number': e?.uan || '',
+      'ESI Number': e?.esiNo || '',
+      'PF Number': e?.pfNo || '',
+      'Annual CTC': e?.annualCtc != null ? e.annualCtc : '',
+    }));
+
+    const ws = XLSX.utils.json_to_sheet(sheetRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, rosterTab === 'ex' ? 'Ex Employees' : 'Current Employees');
+
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const rosterLabel = rosterTab === 'ex' ? 'ex-employees' : 'current-employees';
+    XLSX.writeFile(wb, `employees_${rosterLabel}_complete_${dateStamp}.xlsx`);
+  };
+
   // Filter employees
   const filteredEmployees = useMemo(() => {
     const filtered = employees.filter((emp) => {
@@ -1301,6 +1361,21 @@ export default function EmployeesPage() {
       const matchesLocation = locationFilter === 'All Locations' || emp.location === locationFilter;
       return matchesSearch && matchesEmpCode && matchesDepartment && matchesLocation;
     });
+
+    // Ex-employees: newest EXIT DATE first
+    if (rosterTab === 'ex') {
+      return [...filtered].sort((a, b) => {
+        const aExit = parseSortableDate(a?.exitDate);
+        const bExit = parseSortableDate(b?.exitDate);
+        if (aExit == null && bExit == null) {
+          return (a.name || '').localeCompare(b.name || '');
+        }
+        if (aExit == null) return 1;
+        if (bExit == null) return -1;
+        if (bExit !== aExit) return bExit - aExit;
+        return (a.name || '').localeCompare(b.name || '');
+      });
+    }
 
     if (empCodeSortDirection === 'none') return filtered;
 
@@ -1327,6 +1402,7 @@ export default function EmployeesPage() {
       { id: 'status', label: 'STATUS', required: true },
       { id: 'company', label: 'COMPANY' },
       { id: 'location', label: 'LOCATION' },
+      { id: 'joiningDate', label: 'JOINING DATE' },
       { id: 'emp_code', label: 'EMP CODE' },
       { id: 'card_no', label: 'CARD NO' },
       { id: 'hasCredentialAccess', label: 'CREDENTIAL ACCESS' },
@@ -1736,7 +1812,14 @@ export default function EmployeesPage() {
             </button>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-wrap justify-end">
+          <Button
+            onClick={exportEmployeesExcelComplete}
+            className="bg-indigo-600 text-white hover:bg-indigo-700 rounded-xl"
+            icon={<Download className="w-4 h-4" />}
+          >
+            Download Excel (Complete)
+          </Button>
           <Button
             onClick={exportEmployeesCsv}
             className="bg-slate-900 text-white hover:bg-slate-800 rounded-xl"
