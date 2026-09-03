@@ -265,11 +265,18 @@ export default function AttendanceLeaveBalancePage() {
     for (const { key, label } of adjustLeaveTypes) {
       const targetBalance = Number(adjustForm.balances?.[key]);
       const currentBalance = Number(adjustEmployeeBalances[key] ?? 0);
-      if (!Number.isFinite(targetBalance) || targetBalance < 0) {
-        return toast?.error?.(`${label} must be a valid non-negative number`);
+      if (!Number.isFinite(targetBalance)) {
+        return toast?.error?.(`${label} must be a valid number`);
       }
-      const delta = Math.trunc(targetBalance) - Math.trunc(currentBalance);
-      if (delta !== 0) changes.push({ leaveType: key, label, delta, targetBalance });
+      // Keep decimals (e.g. 0.5) and allow negatives; set absolute target so UI matches input.
+      if (targetBalance !== currentBalance) {
+        changes.push({
+          leaveType: key,
+          label,
+          targetBalance,
+          delta: targetBalance - currentBalance,
+        });
+      }
     }
 
     if (!changes.length) {
@@ -297,6 +304,7 @@ export default function AttendanceLeaveBalancePage() {
             headers,
             body: JSON.stringify({
               leaveType: change.leaveType,
+              targetBalance: change.targetBalance,
               delta: change.delta,
               reason: adjustForm.reason,
               performedBy: 'HR Admin',
@@ -602,7 +610,6 @@ export default function AttendanceLeaveBalancePage() {
                   </label>
                   <Input
                     type="number"
-                    min="0"
                     step="1"
                     value={adjustForm.balances?.[key] ?? '0'}
                     onChange={(e) => handleAdjustBalanceChange(key, e.target.value)}
