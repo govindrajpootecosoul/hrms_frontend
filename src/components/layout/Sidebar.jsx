@@ -20,6 +20,9 @@ import {
   CheckSquare,
   FileCheck,
   Briefcase,
+  Coins,
+  Receipt,
+  Wallet,
 } from 'lucide-react';
 
 const Sidebar = ({ isOpen, onClose, menuItems = [] }) => {
@@ -258,6 +261,44 @@ export const HRMS_MENU_ITEMS = [
     label: 'Attendance & Leave - Warehouse',
     path: '/hrms/attendance-warehouse',
     icon: <Clock className="w-5 h-5" />
+  },
+  {
+    id: 'payroll',
+    label: 'Payroll',
+    path: '/hrms/payroll',
+    icon: <Coins className="w-5 h-5" />
+  },
+  {
+    id: 'expenses',
+    label: 'Expenses',
+    path: '/hrms/expenses/overview',
+    icon: <Receipt className="w-5 h-5" />,
+    children: [
+      {
+        id: 'expenses-overview',
+        label: 'Overview',
+        path: '/hrms/expenses/overview',
+        icon: <BarChart3 className="w-4 h-4" />
+      },
+      {
+        id: 'expenses-advances',
+        label: 'Expenses & Advances',
+        path: '/hrms/expenses/expenses-advances',
+        icon: <Wallet className="w-4 h-4" />
+      },
+      {
+        id: 'expenses-management',
+        label: 'Approval Management',
+        path: '/hrms/expenses/management',
+        icon: <CheckSquare className="w-4 h-4" />
+      },
+      {
+        id: 'expenses-claims-policies',
+        label: 'Claims and Policies',
+        path: '/hrms/expenses/claims-policies',
+        icon: <FileCheck className="w-4 h-4" />
+      }
+    ]
   },
   {
     id: 'reports',

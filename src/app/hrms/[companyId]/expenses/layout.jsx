@@ -1,7 +1,7 @@
 'use client';
 
 import { useParams, usePathname, useRouter } from 'next/navigation';
-import { BarChart3, Receipt, Wallet, CheckSquare, FileCheck } from 'lucide-react';
+import { BarChart3, Receipt, CheckSquare, FileCheck } from 'lucide-react';
 
 export default function ExpensesLayout({ children }) {
   const params = useParams();
@@ -35,10 +35,8 @@ export default function ExpensesLayout({ children }) {
   const getActiveTab = () => {
     if (pathname.includes('/expenses/expenses-advances')) return 'expenses-advances';
     if (pathname.includes('/expenses/management')) return 'management';
-    if (pathname.includes('/expenses/expenses')) return 'expenses';
-    if (pathname.includes('/expenses/advances')) return 'advances';
-    if (pathname.includes('/expenses/approvals')) return 'approvals';
     if (pathname.includes('/expenses/claims-policies')) return 'claims-policies';
+    if (pathname.includes('/expenses/approvals')) return 'management';
     if (pathname.includes('/expenses/overview')) return 'overview';
     if (pathname === `/hrms/${companyId}/expenses` || pathname.endsWith('/expenses')) return 'overview';
     return 'overview';
@@ -62,9 +60,30 @@ export default function ExpensesLayout({ children }) {
 
   return (
     <div className="space-y-6">
-      {/* Page Content - No tabs shown */}
+      <div className="rounded-xl border-2 border-neutral-200 bg-white p-2">
+        <div className="flex flex-wrap gap-2">
+          {tabs.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleTabChange(tab.id)}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-all duration-200 ${
+                  isActive
+                    ? 'bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-700 text-white shadow-md'
+                    : 'bg-neutral-50 text-neutral-700 hover:bg-neutral-100'
+                }`}
+              >
+                <span className={isActive ? 'text-white' : 'text-neutral-500'}>{tab.icon}</span>
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {children}
     </div>
   );
 }
-

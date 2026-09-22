@@ -532,6 +532,11 @@ export default function PayrollPage() {
       { key: 'payroll-dashboard', label: 'Payroll Dashboard', icon: CalendarCog },
       { key: 'general-setup', label: 'General Setup', icon: Building2 },
       { key: 'employee-setup', label: 'Employee Setup', icon: Users },
+      { key: 'monthly-activity', label: 'Monthly Activity', icon: CalendarClock },
+      { key: 'income-tax', label: 'Income Tax', icon: ReceiptIndianRupee },
+      { key: 'reports', label: 'Reports', icon: FileBarChart2 },
+      { key: 'help', label: 'Help', icon: HelpCircle },
+      { key: 'support', label: 'Support', icon: Headset },
     ],
     []
   );

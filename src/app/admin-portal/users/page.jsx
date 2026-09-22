@@ -262,25 +262,20 @@ export default function UsersPage() {
   }, [users, searchQuery]);
 
   const emailAlertUsers = useMemo(() => {
-    return [...filteredUsers].sort((a, b) => {
-      const aActive = a?.isActive === true ? 0 : 1;
-      const bActive = b?.isActive === true ? 0 : 1;
-      if (aActive !== bActive) return aActive - bActive;
-      return String(a?.name || '').localeCompare(String(b?.name || ''));
-    });
+    // Email Alerts tab: only active employees (isActive === true)
+    return filteredUsers
+      .filter((u) => u?.isActive === true)
+      .sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || '')));
   }, [filteredUsers]);
 
   const emailAlertStats = useMemo(() => {
-    const list = Array.isArray(users) ? users : [];
-    const withEmail = list.filter((u) => String(u?.email || '').includes('@'));
+    const active = (Array.isArray(users) ? users : []).filter((u) => u?.isActive === true);
+    const withEmail = active.filter((u) => String(u?.email || '').includes('@'));
     const preferenceOn = withEmail.filter((u) => u?.attendanceReminderEmails !== false);
-    const receiving = preferenceOn.filter((u) => u?.isActive === true);
-    const inactivePreference = preferenceOn.filter((u) => u?.isActive !== true);
     return {
-      total: list.length,
+      total: active.length,
       preferenceOn: preferenceOn.length,
-      receiving: receiving.length,
-      inactivePreference: inactivePreference.length,
+      receiving: preferenceOn.length,
     };
   }, [users]);
 
@@ -528,15 +523,12 @@ export default function UsersPage() {
             <div className="text-sm font-semibold text-gray-800">Check-in / Check-out Email Alerts</div>
             <div className="text-xs text-gray-500 mt-1">
               Choose who should receive weekday check-in (9:00 AM) and check-out (5:30 PM) reminder emails.
-              Only employees with isActive true and alerts enabled actually receive emails.
-              Inactive employees can be configured here, but no emails are sent to them.
+              Only active employees (isActive true) are listed. Emails are sent only when alerts are enabled.
             </div>
             <div className="mt-2 flex flex-wrap gap-3 text-xs text-gray-600">
               <span>{emailAlertStats.receiving} receiving emails</span>
               <span>•</span>
-              <span>{emailAlertStats.preferenceOn} alerts on</span>
-              <span>•</span>
-              <span>{emailAlertStats.inactivePreference} inactive (preference saved)</span>
+              <span>{emailAlertStats.total} active employees</span>
             </div>
           </div>
 
@@ -565,7 +557,7 @@ export default function UsersPage() {
             </div>
             {searchQuery && (
               <div className="mt-2 text-sm text-gray-600">
-                Showing {emailAlertUsers.length} of {users.length} employees
+                Showing {emailAlertUsers.length} of {emailAlertStats.total} active employees
               </div>
             )}
           </div>
@@ -584,8 +576,7 @@ export default function UsersPage() {
                     const userId = user.id || user._id;
                     const hasValidEmail = String(user.email || '').includes('@');
                     const alertsEnabled = user.attendanceReminderEmails !== false;
-                    const isActive = user.isActive === true;
-                    const willReceiveEmails = isActive && alertsEnabled && hasValidEmail;
+                    const willReceiveEmails = alertsEnabled && hasValidEmail;
 
                     return (
                       <tr key={userId} className="hover:bg-gray-50">
@@ -604,12 +595,8 @@ export default function UsersPage() {
                           {user.employeeId || '—'}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                              isActive ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'
-                            }`}
-                          >
-                            {isActive ? 'Active' : 'Inactive'}
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                            Active
                           </span>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
@@ -624,9 +611,7 @@ export default function UsersPage() {
                                 ? 'No email on file'
                                 : willReceiveEmails
                                   ? 'Sending'
-                                  : !isActive && alertsEnabled
-                                    ? 'Saved (inactive)'
-                                    : 'Not sending'}
+                                  : 'Not sending'}
                             </span>
                           </div>
                         </td>
