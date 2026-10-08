@@ -418,6 +418,8 @@ const EmployeePortalHome = () => {
   const isDeptManager = Boolean(departmentTeam?.isManager);
   const deptPresentCount = departmentTeam?.presentCount ?? 0;
   const deptAbsentCount = departmentTeam?.absentCount ?? 0;
+  const deptWfhCount = departmentTeam?.wfhCount ?? 0;
+  const deptLeaveCount = departmentTeam?.leaveCount ?? 0;
 
   const submitLeaveRequest = async () => {
     if (!user?.employeeId) return;
@@ -569,7 +571,14 @@ const EmployeePortalHome = () => {
                   {loadingDepartmentTeam
                     ? 'Loading…'
                     : departmentTeamMembers.length > 0
-                      ? `${deptPresentCount} P · ${deptAbsentCount} A`
+                      ? [
+                          `${deptPresentCount} P`,
+                          deptWfhCount > 0 ? `${deptWfhCount} WFH` : null,
+                          deptLeaveCount > 0 ? `${deptLeaveCount} L` : null,
+                          `${deptAbsentCount} A`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
                       : '—'}
                 </Badge>
               </div>
@@ -583,8 +592,24 @@ const EmployeePortalHome = () => {
                   </p>
                 ) : (
                   departmentTeamMembers.map((member) => {
-                    const isPresent = member.attendanceStatus === 'present' || member.statusCode === 'P';
-                    const statusCode = member.statusCode || (isPresent ? 'P' : 'A');
+                    const statusCode = String(
+                      member.statusCode ||
+                        (member.attendanceStatus === 'wfh'
+                          ? 'WFH'
+                          : member.attendanceStatus === 'on-leave'
+                            ? 'L'
+                            : member.attendanceStatus === 'present'
+                              ? 'P'
+                              : 'A')
+                    ).toUpperCase();
+                    const statusMeta =
+                      statusCode === 'WFH'
+                        ? { label: 'Work From Home', className: 'bg-sky-100 text-sky-800 min-w-[2.25rem] px-1.5' }
+                        : statusCode === 'L' || statusCode === 'HD' || statusCode === 'SL'
+                          ? { label: 'On Leave', className: 'bg-amber-100 text-amber-800 w-7' }
+                          : statusCode === 'P'
+                            ? { label: 'Present', className: 'bg-emerald-100 text-emerald-800 w-7' }
+                            : { label: 'Absent', className: 'bg-rose-100 text-rose-800 w-7' };
                     return (
                       <div
                         key={member.employeeId}
@@ -606,14 +631,12 @@ const EmployeePortalHome = () => {
                         </div>
                         <span
                           className={[
-                            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold',
-                            isPresent
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-rose-100 text-rose-800',
+                            'inline-flex h-7 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold',
+                            statusMeta.className,
                           ].join(' ')}
-                          title={isPresent ? 'Present' : 'Absent'}
+                          title={statusMeta.label}
                         >
-                          {statusCode}
+                          {statusCode === 'HD' || statusCode === 'SL' ? 'L' : statusCode}
                         </span>
                         {isDeptManager ? (
                           <span className="w-16 shrink-0 text-right text-[11px] font-medium text-slate-600">

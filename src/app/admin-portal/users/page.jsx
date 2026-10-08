@@ -523,7 +523,7 @@ export default function UsersPage() {
             <div className="text-sm font-semibold text-gray-800">Check-in / Check-out Email Alerts</div>
             <div className="text-xs text-gray-500 mt-1">
               Choose who should receive weekday check-in (9:00 AM) and check-out (5:30 PM) reminder emails.
-              Only active employees (isActive true) are listed. Emails are sent only when alerts are enabled.
+              Only active employees (isActive true) for this company are listed. The reminder job sends only to people with the toggle ON on this screen.
             </div>
             <div className="mt-2 flex flex-wrap gap-3 text-xs text-gray-600">
               <span>{emailAlertStats.receiving} receiving emails</span>

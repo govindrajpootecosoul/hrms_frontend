@@ -38,6 +38,29 @@ const formatTime = (iso, source = 'manual') => {
   return shifted.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
 
+/** Check-in + workday target (8:30) → expected checkout label. */
+const formatExpectedCheckout = (iso, source = 'manual') => {
+  if (!iso) return null;
+  const raw = String(iso).trim();
+  const drift = String(source || 'manual') === 'manual' ? 0 : BIOMETRIC_TIME_DRIFT_MINUTES;
+  let baseMs = null;
+  if (/^\d{1,2}:\d{2}$/.test(raw)) {
+    const [hStr, mStr] = raw.split(':');
+    const h = Number(hStr);
+    const m = Number(mStr);
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+    const d = new Date();
+    d.setHours(h, m + drift, 0, 0);
+    baseMs = d.getTime();
+  } else {
+    const date = new Date(iso);
+    if (!Number.isFinite(date.getTime())) return null;
+    baseMs = date.getTime() + drift * 60000;
+  }
+  const expected = new Date(baseMs + WORKDAY_TARGET_MINUTES * 60000);
+  return expected.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
 function baseMinutesFromCheckinStatus({ status, checkInTime, totalMinutes, source = 'manual', nowDate }) {
   let baseMinutes = totalMinutes || 0;
   if (status === 'checked-in' && checkInTime) {
@@ -225,6 +248,10 @@ export default function AttendanceHomeCard({ employeeId, selectedCompany }) {
   };
 
   const pct = Math.min(100, Math.round((workedMinutes / WORKDAY_TARGET_MINUTES) * 100));
+  const expectedCheckout =
+    timeState.status === 'checked-in' && timeState.checkInTime
+      ? formatExpectedCheckout(timeState.checkInTime, timeState.source)
+      : null;
 
   return (
     <div className="relative">
@@ -234,12 +261,19 @@ export default function AttendanceHomeCard({ employeeId, selectedCompany }) {
             <p className="mt-2 font-mono text-4xl font-semibold tracking-tight text-slate-900">
               {formatHmsTimer(workedMinutes)}
             </p>
-            <p className="mt-1 text-xs text-slate-500">
+            <div className="mt-1 text-xs text-slate-500">
               {timeState.status === 'checked-in' && timeState.checkInTime ? (
-                <>Checked in at {formatTime(timeState.checkInTime, timeState.source)}</>
+                <div className="flex flex-col items-start gap-1.5">
+                  <span>Checked in at {formatTime(timeState.checkInTime, timeState.source)}</span>
+                  {expectedCheckout ? (
+                    <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700">
+                      Expected checkout {expectedCheckout}
+                    </span>
+                  ) : null}
+                </div>
               ) : timeState.status === 'checked-out' &&
                 (timeState.checkOutTime || timeState.machinePunchOutTime) ? (
-                <>
+                <span>
                   {(timeState.lastSessionCheckInTime || timeState.checkInTime) && (
                     <>
                       Checked in at{' '}
@@ -251,11 +285,11 @@ export default function AttendanceHomeCard({ employeeId, selectedCompany }) {
                     timeState.checkOutTime || timeState.machinePunchOutTime,
                     timeState.machinePunchOutTime ? 'machine' : timeState.source
                   )}
-                </>
+                </span>
               ) : (
                 'Not checked in yet'
               )}
-            </p>
+            </div>
           </div>
           <div className="flex shrink-0 items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3">
             <CircularProgress value={pct} />

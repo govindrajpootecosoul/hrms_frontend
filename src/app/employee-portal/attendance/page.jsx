@@ -12,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AlarmClock, BarChart3, CalendarDays, Clock4, Percent, Send, Timer } from 'lucide-react';
 import { eachDayOfInterval, endOfMonth, format, getDaysInMonth, isWeekend, parse, startOfMonth, subMonths } from 'date-fns';
-import { API_BASE_URL, CHECKIN_STATUS_POLL_MS } from '@/lib/utils/constants';
+import { API_BASE_URL, CHECKIN_STATUS_POLL_MS, WORKDAY_TARGET_MINUTES } from '@/lib/utils/constants';
 import { validateLeaveWfhDateRange, leaveWfhWindowErrorMessage, LEAVE_TYPE_OPTIONS, formatLeaveTypeLabel, resolveLeaveBalance } from '@/lib/utils/leaveRequestDateWindow';
 import { usePageVisible } from '@/lib/hooks/usePageVisible';
 import RequestThread from '@/components/employee-portal/RequestThread';
@@ -214,6 +214,17 @@ const minutesToClock = (mins) => {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 };
 
+/** Decimal hours → "H.MM" where MM is minutes (e.g. 8.6h → 8.36). */
+const formatHoursAsHm = (hours) => {
+  const num = Number(hours);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const totalMinutes = Math.round(num * 60);
+  if (totalMinutes <= 0) return null;
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  return `${h}.${String(m).padStart(2, '0')}`;
+};
+
 const minutesToClock12 = (mins) => {
   if (!Number.isFinite(mins)) return '—';
   const normalized = ((Math.round(mins) % 1440) + 1440) % 1440;
@@ -252,6 +263,29 @@ const formatPunchTime = (iso, source = 'manual') => {
   if (!Number.isFinite(date.getTime())) return '—';
   const shifted = drift ? new Date(date.getTime() + drift * 60000) : date;
   return shifted.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
+/** Check-in + workday target (8:30) → expected checkout label. */
+const formatExpectedCheckout = (iso, source = 'manual') => {
+  if (!iso) return null;
+  const raw = String(iso).trim();
+  const drift = isMachinePunchSource(source) ? BIOMETRIC_TIME_DRIFT_MINUTES : 0;
+  let baseMs = null;
+  if (/^\d{1,2}:\d{2}$/.test(raw)) {
+    const mins = parseClockToMinutes(raw);
+    if (mins == null) return null;
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    baseMs = d.getTime() + (mins + drift) * 60000;
+  } else {
+    const date = new Date(iso);
+    if (!Number.isFinite(date.getTime())) return null;
+    baseMs = date.getTime() + drift * 60000;
+  }
+  return new Date(baseMs + WORKDAY_TARGET_MINUTES * 60000).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 };
 
 const shiftPunchLabel = (punchLabel, driftMinutes = BIOMETRIC_TIME_DRIFT_MINUTES) => {
@@ -662,6 +696,11 @@ function EmployeeAttendancePageContent() {
     return Math.max(0, base + Math.max(0, elapsed));
   }, [checkState, now]);
 
+  const expectedCheckout =
+    checkState.status === 'checked-in' && checkState.checkInTime
+      ? formatExpectedCheckout(checkState.checkInTime, checkState.source)
+      : null;
+
   const normalizeRequestId = (value) => {
     if (!value) return '';
     if (typeof value === 'string') return value;
@@ -992,7 +1031,7 @@ function EmployeeAttendancePageContent() {
                     ? formatPunchTime(day.punchOut || day.checkOutTime, punchDisplaySource(day, 'out'))
                     : '—'}
                 </td>
-                <td className="px-5 py-4 text-right font-semibold text-slate-900">{day.hours ? `${Number(day.hours).toFixed(1)}h` : '—'}</td>
+                <td className="px-5 py-4 text-right font-semibold text-slate-900">{formatHoursAsHm(day.hours) || '—'}</td>
               </tr>
             ))}
             {attendance.length === 0 ? (
@@ -1615,12 +1654,19 @@ function EmployeeAttendancePageContent() {
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Clock</p>
                 <p className="mt-2 font-mono text-3xl font-semibold tracking-tight text-slate-900">{formatHmsTimer(workedMinutes)}</p>
-                <p className="mt-1 text-xs text-slate-500">
+                <div className="mt-1 text-xs text-slate-500">
                   {checkState.status === 'checked-in' && checkState.checkInTime ? (
-                    <>Checked in at {formatPunchTime(checkState.checkInTime, checkState.source)}</>
+                    <div className="flex flex-col items-start gap-1.5">
+                      <span>Checked in at {formatPunchTime(checkState.checkInTime, checkState.source)}</span>
+                      {expectedCheckout ? (
+                        <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700">
+                          Expected checkout {expectedCheckout}
+                        </span>
+                      ) : null}
+                    </div>
                   ) : checkState.status === 'checked-out' &&
                     (checkState.checkOutTime || checkState.machinePunchOutTime || checkState.lastSessionCheckInTime) ? (
-                    <>
+                    <span>
                       {(checkState.lastSessionCheckInTime || checkState.checkInTime) ? (
                         <>
                           Checked in at{' '}
@@ -1636,11 +1682,11 @@ function EmployeeAttendancePageContent() {
                         checkState.checkOutTime || checkState.machinePunchOutTime,
                         checkState.machinePunchOutTime ? 'machine' : checkState.source
                       )}
-                    </>
+                    </span>
                   ) : (
                     'Not clocked in'
                   )}
-                </p>
+                </div>
               </div>
               <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-slate-700">
                 <Timer className="h-5 w-5" />

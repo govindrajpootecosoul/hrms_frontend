@@ -40,8 +40,15 @@ export async function POST(request) {
     if (!response.ok) {
       const errorText = await response.text();
       console.error('Backend error:', response.status, errorText);
+      let errorMessage = `Backend error: ${response.status}`;
+      try {
+        const parsed = JSON.parse(errorText);
+        if (parsed?.error) errorMessage = parsed.error;
+      } catch {
+        if (errorText && errorText.length < 300) errorMessage = errorText;
+      }
       return NextResponse.json(
-        { success: false, error: `Backend error: ${response.status}` },
+        { success: false, error: errorMessage },
         { status: response.status }
       );
     }
