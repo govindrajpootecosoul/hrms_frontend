@@ -1,13 +1,5 @@
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans } from "next/font/google";
 import { AuthProvider } from "@/lib/hrms-1/auth";
-
-const plusJakarta = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-plus-jakarta",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: "HRMS Portal - Vectorlytics",
@@ -20,11 +12,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={plusJakarta.variable}>
-      <body className={plusJakarta.className}>
+    <html lang="en" style={{ ['--font-plus-jakarta' as string]: "'Plus Jakarta Sans', system-ui, sans-serif" }}>
+      <body style={{ fontFamily: "var(--font-plus-jakarta), system-ui, sans-serif" }}>
         <AuthProvider>{children}</AuthProvider>
       </body>
     </html>
   );
 }
-

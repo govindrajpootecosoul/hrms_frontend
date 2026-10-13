@@ -18,7 +18,7 @@ const NOTIFICATION_MIN_FETCH_GAP_MS = 3000;
 
 const PAYROLL_COMPANY_FILTER_COOKIE = 'hrms_payroll_company';
 const PAYROLL_COMPANY_FILTER_SESSION_KEY = 'hrms_payroll_company';
-const PAYROLL_COMPANY_FILTER_OPTIONS = ['all', 'Genova Enterprises LLP', 'Beacon IQ'];
+const PAYROLL_COMPANY_FILTER_OPTIONS = ['all', 'Genova Enterprises LLP', 'Beacon IQ', 'Tathasstu'];
 
 const Navbar = ({ onMenuToggle, isMenuOpen, menuItems = [] }) => {
   const { user, logout } = useAuth();

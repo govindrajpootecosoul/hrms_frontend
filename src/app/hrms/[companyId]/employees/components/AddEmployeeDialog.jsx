@@ -61,7 +61,7 @@ export default function AddEmployeeDialog({
   const [loadingDepartments, setLoadingDepartments] = useState(false);
   const [departmentsFromDB, setDepartmentsFromDB] = useState(false);
 
-  const PAYROLL_COMPANY_OPTIONS = ['Genova Enterprises LLP', 'Beacon IQ'];
+  const PAYROLL_COMPANY_OPTIONS = ['Genova Enterprises LLP', 'Beacon IQ', 'Tathasstu'];
   
   // Initialize form data - if editing, populate with employee data
   // This function should be called fresh each time to get the latest employeeToEdit
