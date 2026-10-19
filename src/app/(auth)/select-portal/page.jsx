@@ -39,7 +39,7 @@ const PortalSelectionPage = () => {
     // Support exact formats like:
     // - Example@thrivebrands.ai
     // - Example@ecosoulhome.com
-    if (emailLower.endsWith('@thrivebrands.ai')) return 'Thrive';
+    if (emailLower.endsWith('@thrivebrands.ai') || emailLower.endsWith('@tathasstu.com')) return 'Thrive';
     if (emailLower.endsWith('@ecosoulhome.com')) return 'Ecosoul Home';
     return null;
   };
