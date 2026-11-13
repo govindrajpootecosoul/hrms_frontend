@@ -442,7 +442,11 @@ export default function AttendanceLeaveBalancePage() {
         if (display == null) {
           return <div className="text-slate-400 tabular-nums">—</div>;
         }
-        return <div className="text-slate-900 font-semibold tabular-nums">{display}</div>;
+        return (
+          <div className={`font-semibold tabular-nums ${Number(display) < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+            {display}
+          </div>
+        );
       },
     })),
     {

@@ -601,14 +601,18 @@ export default function EmployeeRequestsPage() {
                     <div className="flex items-end justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
                       <div>
                         <p className="text-xs font-semibold text-slate-600">Leave</p>
-                        <p className="mt-1 text-2xl font-semibold text-slate-900">{leaveBalance}</p>
+                        <p className={`mt-1 text-2xl font-semibold tabular-nums ${Number(leaveBalance) < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+                          {leaveBalance}
+                        </p>
                       </div>
                       <p className="text-xs font-semibold text-slate-500">days</p>
                     </div>
                     <div className="flex items-end justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
                       <div>
                         <p className="text-xs font-semibold text-slate-600">WFH</p>
-                        <p className="mt-1 text-2xl font-semibold text-slate-900">{wfhBalance}</p>
+                        <p className={`mt-1 text-2xl font-semibold tabular-nums ${Number(wfhBalance) < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+                          {wfhBalance}
+                        </p>
                       </div>
                       <p className="text-xs font-semibold text-slate-500">days</p>
                     </div>
@@ -616,7 +620,9 @@ export default function EmployeeRequestsPage() {
                       <div className="flex items-end justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
                         <div>
                           <p className="text-xs font-semibold text-slate-600">Maternity Leave</p>
-                          <p className="mt-1 text-2xl font-semibold text-slate-900">{maternityBalance}</p>
+                          <p className={`mt-1 text-2xl font-semibold tabular-nums ${Number(maternityBalance) < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+                            {maternityBalance}
+                          </p>
                         </div>
                         <p className="text-xs font-semibold text-slate-500">days</p>
                       </div>

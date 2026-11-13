@@ -52,6 +52,10 @@ function displayNum(n) {
   return Number.isInteger(x) ? String(x) : String(x);
 }
 
+function balanceCellClass(n) {
+  return Number(n) < 0 ? 'text-rose-600 font-semibold' : '';
+}
+
 export default function LeaveWfhDetailsPage() {
   const params = useParams();
   const companyId = params?.companyId;
@@ -647,10 +651,10 @@ export default function LeaveWfhDetailsPage() {
                       <td className="border border-slate-200 px-2 py-1.5 text-center font-semibold tabular-nums bg-emerald-50/60">
                         {displayNum(row.grandTotalWfh)}
                       </td>
-                      <td className="border border-slate-200 px-2 py-1.5 text-center tabular-nums bg-slate-100 font-medium">
+                      <td className={`border border-slate-200 px-2 py-1.5 text-center tabular-nums bg-slate-100 font-medium ${balanceCellClass(row.balanceLeaves)}`}>
                         {displayNum(row.balanceLeaves)}
                       </td>
-                      <td className="border border-slate-200 px-2 py-1.5 text-center tabular-nums bg-slate-100 font-medium">
+                      <td className={`border border-slate-200 px-2 py-1.5 text-center tabular-nums bg-slate-100 font-medium ${balanceCellClass(row.balanceWfh)}`}>
                         {displayNum(row.balanceWfh)}
                       </td>
                     </tr>
@@ -780,10 +784,10 @@ export default function LeaveWfhDetailsPage() {
                       <td className="border border-slate-200 px-1 py-1 text-center font-semibold tabular-nums bg-sky-50">
                         {displayNum(row.summary?.totalWfh)}
                       </td>
-                      <td className="border border-slate-200 px-1 py-1 text-center tabular-nums bg-slate-100 font-medium">
+                      <td className={`border border-slate-200 px-1 py-1 text-center tabular-nums bg-slate-100 font-medium ${balanceCellClass(row.balanceLeaves)}`}>
                         {displayNum(row.balanceLeaves)}
                       </td>
-                      <td className="border border-slate-200 px-1 py-1 text-center tabular-nums bg-slate-100 font-medium">
+                      <td className={`border border-slate-200 px-1 py-1 text-center tabular-nums bg-slate-100 font-medium ${balanceCellClass(row.balanceWfh)}`}>
                         {displayNum(row.balanceWfh)}
                       </td>
                     </tr>

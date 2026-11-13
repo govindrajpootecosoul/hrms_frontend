@@ -94,11 +94,22 @@ function GlassCard({ className = '', children, tone = 'light' }) {
   );
 }
 
+function formatBalanceDays(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '0';
+  return Number.isInteger(n) ? String(n) : String(n);
+}
+
+function balanceToneClass(value) {
+  return Number(value) < 0 ? 'text-rose-600' : 'text-slate-900';
+}
+
 function LeaveBalanceKpiCard({ loading, leaveBalances = [] }) {
   const leaveDays = resolveLeaveBalance(leaveBalances, 'leave');
   const wfhDays = resolveLeaveBalance(leaveBalances, 'wfh');
   const maternityDays = resolveLeaveBalance(leaveBalances, 'maternity');
   const showMaternity = maternityDays != null;
+  const anyNegative = Number(leaveDays) < 0 || Number(wfhDays) < 0 || (showMaternity && Number(maternityDays) < 0);
 
   return (
     <div className="group rounded-2xl border border-slate-200/70 bg-white px-4 py-3 shadow-[0_4px_12px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:shadow-md">
@@ -113,18 +124,23 @@ function LeaveBalanceKpiCard({ loading, leaveBalances = [] }) {
               '—'
             ) : (
               <span className="tabular-nums">
-                {leaveDays} Leave <span className="font-normal text-slate-400">·</span> {wfhDays} WFH
+                <span className={balanceToneClass(leaveDays)}>{formatBalanceDays(leaveDays)} Leave</span>{' '}
+                <span className="font-normal text-slate-400">·</span>{' '}
+                <span className={balanceToneClass(wfhDays)}>{formatBalanceDays(wfhDays)} WFH</span>
                 {showMaternity ? (
                   <>
                     {' '}
-                    <span className="font-normal text-slate-400">·</span> {maternityDays} Maternity
+                    <span className="font-normal text-slate-400">·</span>{' '}
+                    <span className={balanceToneClass(maternityDays)}>{formatBalanceDays(maternityDays)} Maternity</span>
                   </>
                 ) : null}
               </span>
             )}
           </div>
         </div>
-        <div className="shrink-0 text-xs text-slate-500">Available</div>
+        <div className={`shrink-0 text-xs ${anyNegative ? 'text-rose-600 font-medium' : 'text-slate-500'}`}>
+          {anyNegative ? 'Overdrawn' : 'Available'}
+        </div>
       </div>
     </div>
   );
