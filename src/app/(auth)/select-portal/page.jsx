@@ -303,7 +303,7 @@ const PortalSelectionPage = () => {
                     gradient: 'from-orange-50 to-amber-50',
                     ring: 'focus-visible:ring-orange-400',
                     actionLabel: 'Open Project Tracker',
-                    onOpen: () => window.open('https://project-tracker.thrivebrands.in/auth/signin', '_blank'),
+                    onOpen: () => window.open('https://projecttracker.thrivebrands.in/auth/signin', '_blank'),
                   }
                 : null,
               hasPortalAccess('employee-portal')
